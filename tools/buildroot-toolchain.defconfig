@@ -1,0 +1,31 @@
+# Buildroot config used ONLY to build the cross-toolchain (`make toolchain`).
+# Nothing here builds a kernel or a root filesystem; Buildroot is just the
+# cheapest reliable way to get a gcc + binutils + elf2flt that targets a
+# no-MMU RISC-V machine. Derived from Buildroot's own
+# configs/qemu_riscv32_nommu_virt_defconfig.
+
+BR2_riscv=y
+BR2_RISCV_32=y
+
+# No MMU. This one line makes Buildroot pick the FLAT binary format
+# (BR2_BINFMT_FLAT), which in turn builds elf2flt next to the compiler.
+# BR2_RISCV_USE_MMU is not set
+
+# Our emulator implements RV32IMA(+C) and no floating point. Buildroot's
+# default is "G" (IMAFD, hard float), which would emit instructions our CPU
+# does not have, so choose the extensions one by one. No F/D also means the
+# soft-float ilp32 ABI is picked automatically.
+BR2_riscv_custom=y
+BR2_RISCV_ISA_RVM=y
+BR2_RISCV_ISA_RVA=y
+BR2_RISCV_ISA_RVC=y
+
+# Kernel headers the C library is built against. Must not be newer than the
+# kernel we run (the kernel is pinned separately, in milestone 5).
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+
+# Where the finished toolchain is installed inside the container.
+BR2_HOST_DIR="/opt/riscv32-nommu"
+
+# Refuse to build any package whose source download has no checksum listed.
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
