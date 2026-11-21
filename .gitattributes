@@ -7,3 +7,4 @@ Dockerfile   text eol=lf
 *.c          text eol=lf
 VERSION      text eol=lf
 Makefile     text eol=lf
+*.mjs        text eol=lf
