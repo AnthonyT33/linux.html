@@ -1,0 +1,3 @@
+# flat-binary build outputs (tools/flatcc.sh leaves a .gdb debug ELF next to each .flt)
+*.flt
+*.flt.gdb

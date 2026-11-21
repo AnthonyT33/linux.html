@@ -4,3 +4,4 @@
 *.sh         text eol=lf
 Dockerfile   text eol=lf
 *.defconfig  text eol=lf
+*.c          text eol=lf
