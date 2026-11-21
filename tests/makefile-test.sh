@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image; do
+for t in help shell test size clean all image qemu-image qemu-boot; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -58,6 +58,14 @@ rm -f "$T/docker.log"
 onhost shell > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"-it"*"linuxhtml-tools bash"*) ok "host shell: interactive bash in the image";; *) bad "host shell: interactive bash in the image (got: $log)";; esac
+
+# The QEMU targets keep their Buildroot output in a named volume, not in the repo.
+for t in qemu-image qemu-boot; do
+  rm -f "$T/docker.log"
+  onhost $t > /dev/null 2>&1
+  log="$(cat "$T/docker.log" 2>/dev/null)"
+  case "$log" in *"-v lhtml-br:/br"*"linuxhtml-tools tools/"*) ok "host $t: runs a tools/ script with the lhtml-br volume";; *) bad "host $t: runs a tools/ script with the lhtml-br volume (got: $log)";; esac
+done
 
 rm -f "$T/docker.log"
 onhost help > /dev/null 2>&1

@@ -10,20 +10,27 @@
 
 IMAGE ?= linuxhtml-tools
 
+# DOCKER is the common part of every host-side container run.
+# MSYS_NO_PATHCONV stops Git Bash on Windows rewriting /work into a Windows path.
+DOCKER := MSYS_NO_PATHCONV=1 docker run --rm -e LHTML_IN_CONTAINER=1 -v "$(CURDIR)":/work -w /work
+
 ifeq ($(LHTML_IN_CONTAINER),1)
 RUN    :=
 RUN_IT :=
+RUN_BR :=
 else
-# MSYS_NO_PATHCONV stops Git Bash on Windows rewriting /work into a Windows path.
-RUN    := MSYS_NO_PATHCONV=1 docker run --rm -e LHTML_IN_CONTAINER=1 -v "$(CURDIR)":/work -w /work $(IMAGE)
-RUN_IT := MSYS_NO_PATHCONV=1 docker run --rm -it -e LHTML_IN_CONTAINER=1 -v "$(CURDIR)":/work -w /work $(IMAGE)
+RUN    := $(DOCKER) $(IMAGE)
+RUN_IT := $(DOCKER) -it $(IMAGE)
+# RUN_BR also mounts the volume that holds the Buildroot tree and its output
+# (several GB, so not in the repo and not in the image).
+RUN_BR := $(DOCKER) -v lhtml-br:/br $(IMAGE)
 endif
 
 # Everything `make clean` deletes. Both are git-ignored build outputs.
 OUTPUTS := build linux.html
 
 # Not files: without this, a file named `test` or `clean` would make make skip the recipe.
-.PHONY: all help shell image test size clean
+.PHONY: all help shell image test size clean qemu-image qemu-boot
 
 all: ## Build linux.html (not yet implemented)
 	@echo "make: building linux.html is not yet implemented (real build rules arrive in later milestones)" >&2; exit 1
@@ -36,6 +43,12 @@ shell: ## Open a shell in the toolchain container, repo mounted at /work
 
 image: ## Build the toolchain container image (run on the host; about 30 min the first time)
 	docker build -t $(IMAGE) .
+
+qemu-image: ## Build the reference RV32 no-MMU kernel + initramfs with Buildroot (about 30+ min)
+	@$(RUN_BR) tools/qemu-build.sh
+
+qemu-boot: ## Boot that image in QEMU, log in, check the kernel version (needs qemu-image)
+	@$(RUN_BR) tools/qemu-boot.mjs
 
 test: ## Run the tests (node --test)
 	@$(RUN) node --test
