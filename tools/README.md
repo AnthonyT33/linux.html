@@ -5,3 +5,5 @@ Build tooling that ships with the repo: `flatcc.sh` (the only way to build flat 
 `qemu-build.sh` and `buildroot-qemu.defconfig` build the reference RV32 no-MMU kernel and BusyBox initramfs with Buildroot (`make qemu-image`); `qemu-boot.mjs` boots it in QEMU and checks the shell and kernel version (`make qemu-boot`).
 
 `ref-boot.sh` fetches, verifies (`ref/PINS`, `ref/SHA256SUMS`) and builds the mini-rv32ima reference emulator and its Linux image, then `ref-boot.mjs` boots it under a pseudo-terminal and records commands (`make ref-boot`). `boot-driver.mjs` is the console driver shared by both boot scripts.
+
+`ref-dts.sh` extracts the reference device tree from the emulator source and decompiles it into `docs/notes/ref-machine.dts` (`dtc`).
