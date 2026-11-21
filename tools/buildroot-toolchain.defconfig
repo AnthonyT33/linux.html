@@ -21,8 +21,11 @@ BR2_RISCV_ISA_RVA=y
 BR2_RISCV_ISA_RVC=y
 
 # Kernel headers the C library is built against. Must not be newer than the
-# kernel we run (the kernel is pinned separately, in milestone 5).
-BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+# kernel we run (the kernel is pinned separately, in milestone 5), so ask for
+# the 6.18 LTS series; without this line Buildroot picks the newest (6.19).
+# This is the TARGET headers option. BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_*
+# (as in Buildroot's QEMU defconfig) only sets headers for host tools.
+BR2_KERNEL_HEADERS_6_18=y
 
 # Where the finished toolchain is installed inside the container.
 BR2_HOST_DIR="/opt/riscv32-nommu"
