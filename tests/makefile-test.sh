@@ -1,0 +1,72 @@
+#!/bin/sh
+# Tests for the top-level Makefile (issue #8). Run inside the toolchain image:
+#
+#   docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh tests/makefile-test.sh
+#
+# Two modes of the Makefile are checked:
+#   - "in container" (LHTML_IN_CONTAINER=1): recipes run directly;
+#   - "on host": recipes are wrapped in `docker run`. A stub `docker` on PATH
+#     records its arguments so we can check the wrapper without Docker.
+# Not a `node --test` file on purpose: `make test` must pass with zero tests.
+set -u
+cd "$(dirname "$0")/.."
+T="$(mktemp -d)"
+fails=0
+ok()  { echo "PASS $1"; }
+bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+inside() { LHTML_IN_CONTAINER=1 make "$@"; }
+
+# A fake docker: write the arguments to a file, succeed.
+mkdir "$T/bin"
+printf '#!/bin/sh\necho "$@" > "$DOCKER_LOG"\n' > "$T/bin/docker"
+chmod +x "$T/bin/docker"
+onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
+  DOCKER_LOG="$T/docker.log" PATH="$T/bin:$PATH" env -u LHTML_IN_CONTAINER DOCKER_LOG="$T/docker.log" make "$@"
+}
+
+# --- help lists every target with a description -----------------------------
+inside help > "$T/help" 2>&1
+for t in help shell test size clean all image; do
+  grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
+done
+
+# --- test passes with zero tests ---------------------------------------------
+if inside test > "$T/test" 2>&1 && grep -q 'tests 0' "$T/test"; then ok "make test passes with zero tests"
+else bad "make test passes with zero tests"; fi
+
+# --- size and the default target refuse clearly ------------------------------
+for t in size ""; do
+  if inside $t > "$T/nyi" 2>&1; then bad "make ${t:-<default>} exits non-zero"
+  else grep -qi 'not yet implemented' "$T/nyi" && ok "make ${t:-<default>} says not yet implemented" || bad "make ${t:-<default>} message"; fi
+done
+
+# --- clean removes build outputs, and only those ------------------------------
+mkdir -p build && : > build/x && : > linux.html
+inside clean > /dev/null 2>&1
+{ [ ! -e build ] && [ ! -e linux.html ]; } && ok "make clean removes build/ and linux.html" || bad "make clean removes build/ and linux.html"
+inside clean > /dev/null 2>&1 && ok "make clean works when there is nothing to clean" || bad "make clean works when there is nothing to clean"
+
+# --- host mode: docker run wrapper -------------------------------------------
+onhost test > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+for want in "run" "--rm" "LHTML_IN_CONTAINER=1" "-w /work" "linuxhtml-tools node --test"; do
+  case "$log" in *"$want"*) ok "host test: docker args contain '$want'";; *) bad "host test: docker args contain '$want' (got: $log)";; esac
+done
+case "$log" in *"-v "*":/work"*) ok "host test: repo mounted at /work";; *) bad "host test: repo mounted at /work";; esac
+
+rm -f "$T/docker.log"
+onhost shell > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"-it"*"linuxhtml-tools bash"*) ok "host shell: interactive bash in the image";; *) bad "host shell: interactive bash in the image (got: $log)";; esac
+
+rm -f "$T/docker.log"
+onhost help > /dev/null 2>&1
+[ ! -e "$T/docker.log" ] && ok "host help does not need docker" || bad "host help does not need docker"
+
+# --- layout: every component directory has a README --------------------------
+for d in emulator kernel userland dts web tools tests docs; do
+  [ -s "$d/README.md" ] && ok "$d/README.md exists" || bad "$d/README.md exists"
+done
+
+rm -rf "$T"
+[ "$fails" -eq 0 ] && echo "all ok" || { echo "$fails failed"; exit 1; }
