@@ -58,7 +58,9 @@ RUN apt-get update \
 
 # Part 2: build only the toolchain (`make toolchain`) from a pinned Buildroot
 # release, install it to /opt/riscv32-nommu, then delete the sources and build
-# tree in the same layer so they never reach the final image.
+# tree in the same layer so they never reach the final image. elf2flt has no
+# --version flag, so the layer also records the versions Buildroot chose in
+# /opt/riscv32-nommu/VERSIONS for tools/versions.sh to print.
 # BR2_I_KNOW_WHAT_I_AM_DOING allows building as root, which is fine in a
 # throwaway container.
 ARG BUILDROOT_VERSION=2026.02.3
@@ -73,6 +75,13 @@ RUN set -eux; \
     cd "buildroot-${BUILDROOT_VERSION}"; \
     make O=/tmp/br-out BR2_DEFCONFIG=/tmp/toolchain.defconfig defconfig; \
     make O=/tmp/br-out toolchain -j"$(nproc)"; \
+    hdr=/opt/riscv32-nommu/riscv32-buildroot-linux-uclibc/sysroot/usr/include/linux/version.h; \
+    code="$(sed -n 's/^#define LINUX_VERSION_CODE //p' "$hdr")"; \
+    { echo "buildroot ${BUILDROOT_VERSION}"; \
+      echo "elf2flt $(sed -n 's/^ELF2FLT_VERSION = //p' package/elf2flt/elf2flt.mk)"; \
+      echo "uclibc-ng $(sed -n 's/^UCLIBC_VERSION = //p' package/uclibc/uclibc.mk)"; \
+      echo "linux-headers $((code >> 16)).$(((code >> 8) & 255)).$((code & 255))"; \
+    } > /opt/riscv32-nommu/VERSIONS; \
     cd /; \
     rm -rf /tmp/buildroot-* /tmp/br-out /tmp/toolchain.defconfig
 ENV PATH="/opt/riscv32-nommu/bin:${PATH}"
