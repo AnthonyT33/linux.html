@@ -7,7 +7,7 @@
 #   - "in container" (LHTML_IN_CONTAINER=1): recipes run directly;
 #   - "on host": recipes are wrapped in `docker run`. A stub `docker` on PATH
 #     records its arguments so we can check the wrapper without Docker.
-# Not a `node --test` file on purpose: `make test` must pass with zero tests.
+# Not a `node --test` file on purpose: this script drives `make test` itself, and `make test` must pass with the real tests present.
 set -u
 cd "$(dirname "$0")/.."
 T="$(mktemp -d)"
@@ -30,9 +30,9 @@ for t in help shell test size clean all image qemu-image qemu-boot ref-boot; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
-# --- test passes with zero tests ---------------------------------------------
-if inside test > "$T/test" 2>&1 && grep -q 'tests 0' "$T/test"; then ok "make test passes with zero tests"
-else bad "make test passes with zero tests"; fi
+# --- test runs the real tests and they pass ----------------------------------
+if inside test > "$T/test" 2>&1 && grep -q 'fail 0' "$T/test" && ! grep -q 'tests 0' "$T/test"; then ok "make test passes with real tests"
+else bad "make test passes with real tests"; fi
 
 # --- size and the default target refuse clearly ------------------------------
 for t in size ""; do
