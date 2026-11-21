@@ -298,6 +298,7 @@ test('addDevice rejects ranges that overlap RAM or an existing device and keeps 
   const x = recordingDevice();
   bus.addDevice(0x10000000, 0x100, a);
   assert.throws(() => bus.addDevice(0x80000ff0, 0x100, x), RangeError);
+  assert.throws(() => bus.addDevice(-2147483648 + 0xff0, 0x100, x), RangeError);
   assert.throws(() => bus.addDevice(0x7fffff80, 0x100, x), RangeError);
   assert.throws(() => bus.addDevice(0x100000f0, 0x100, x), RangeError);
   assert.throws(() => bus.addDevice(0x0fffff00, 0x1000, x), RangeError);
