@@ -30,7 +30,7 @@ endif
 OUTPUTS := build linux.html
 
 # Not files: without this, a file named `test` or `clean` would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot
 
 all: ## Build linux.html (not yet implemented)
 	@echo "make: building linux.html is not yet implemented (real build rules arrive in later milestones)" >&2; exit 1
@@ -49,6 +49,9 @@ qemu-image: ## Build the reference RV32 no-MMU kernel + initramfs with Buildroot
 
 qemu-boot: ## Boot that image in QEMU, log in, check the kernel version (needs qemu-image)
 	@$(RUN_BR) tools/qemu-boot.mjs
+
+ref-boot: ## Build mini-rv32ima, boot its prebuilt Linux image to a shell, log the result
+	@$(RUN) tools/ref-boot.sh
 
 test: ## Run the tests (node --test)
 	@$(RUN) node --test

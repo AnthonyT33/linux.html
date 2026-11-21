@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -66,6 +66,12 @@ for t in qemu-image qemu-boot; do
   log="$(cat "$T/docker.log" 2>/dev/null)"
   case "$log" in *"-v lhtml-br:/br"*"linuxhtml-tools tools/"*) ok "host $t: runs a tools/ script with the lhtml-br volume";; *) bad "host $t: runs a tools/ script with the lhtml-br volume (got: $log)";; esac
 done
+
+# ref-boot downloads into build/ in the repo, so it needs no extra volume.
+rm -f "$T/docker.log"
+onhost ref-boot > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"linuxhtml-tools tools/ref-boot.sh"*) ok "host ref-boot: runs tools/ref-boot.sh";; *) bad "host ref-boot: runs tools/ref-boot.sh (got: $log)";; esac
 
 rm -f "$T/docker.log"
 onhost help > /dev/null 2>&1
