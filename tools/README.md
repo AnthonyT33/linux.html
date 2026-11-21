@@ -7,3 +7,5 @@ Build tooling that ships with the repo: `flatcc.sh` (the only way to build flat 
 `ref-boot.sh` fetches, verifies (`ref/PINS`, `ref/SHA256SUMS`) and builds the mini-rv32ima reference emulator and its Linux image, then `ref-boot.mjs` boots it under a pseudo-terminal and records commands (`make ref-boot`). `boot-driver.mjs` is the console driver shared by both boot scripts.
 
 `ref-dts.sh` extracts the reference device tree from the emulator source and decompiles it into `docs/notes/ref-machine.dts` (`dtc`).
+
+`compress-experiment.sh` compresses one kernel with gzip, xz, xz+RISC-V filter and zpaq and prints a size table (issue #13; results in `docs/SIZE.md`).
