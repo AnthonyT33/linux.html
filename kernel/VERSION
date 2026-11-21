@@ -1,0 +1,5 @@
+# Pinned kernel release (issue #9). Read by kernel/fetch.sh; see docs/notes/m1.md.
+# Longterm 6.18 line, projected end of life Dec 2028 (kernel.org/category/releases.html).
+KERNEL_VERSION=6.18.64
+KERNEL_URL=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.64.tar.xz
+KERNEL_SHA256=020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562

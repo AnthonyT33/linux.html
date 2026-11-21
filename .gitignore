@@ -1,0 +1,10 @@
+# flat-binary build outputs (tools/flatcc.sh leaves a .gdb debug ELF next to each .flt)
+*.flt
+*.flt.gdb
+
+# kernel tarballs fetched by kernel/fetch.sh (never commit kernel source)
+kernel/.cache/
+# build outputs (make clean removes these) and downloaded kernel source
+build/
+linux.html
+kernel/linux-*/

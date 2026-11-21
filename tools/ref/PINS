@@ -1,0 +1,10 @@
+# Reference machine pins (issue #10). Read by tools/ref-boot.sh; hashes of the
+# downloaded files are in SHA256SUMS next to this file; see docs/notes/m1.md.
+#
+# Emulator: github.com/cnlohr/mini-rv32ima (MIT), master as of 2025-12-21.
+REF_EMU_COMMIT=84858f58cb41899705e2ff2d6ee3b2d5c0795bfe
+# Prebuilt Linux image: github.com/cnlohr/mini-rv32ima-images, the commit that
+# last touched this file (2023-03-26). The upstream Makefile fetches the same
+# file from "raw/master", a moving reference, so we pin the commit instead.
+REF_IMAGES_COMMIT=25fb23e7635c485c08de4437e91f15b8e1805770
+REF_IMAGE_ZIP=linux-6.1.14-rv32nommu-cnl-1.zip

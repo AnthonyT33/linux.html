@@ -1,0 +1,11 @@
+# Files that run inside the Linux container must keep LF line endings.
+# Windows Git (core.autocrlf=true) would otherwise check them out with CRLF,
+# which turns "#!/bin/sh" into "#!/bin/sh\r" and fails with "no such file".
+*.sh         text eol=lf
+Dockerfile   text eol=lf
+*.defconfig  text eol=lf
+*.c          text eol=lf
+VERSION      text eol=lf
+Makefile     text eol=lf
+*.mjs        text eol=lf
+*.dts text eol=lf
