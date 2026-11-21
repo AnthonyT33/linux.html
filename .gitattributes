@@ -6,3 +6,4 @@ Dockerfile   text eol=lf
 *.defconfig  text eol=lf
 *.c          text eol=lf
 VERSION      text eol=lf
+Makefile     text eol=lf
