@@ -52,3 +52,25 @@ RUN apt-get update \
       qemu-system-misc \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*
+
+# --- Node.js ---------------------------------------------------------------
+# Debian's own nodejs is 20.x (end of life), so we take the official tarball.
+# Pinned by version and SHA-256: the build fails loudly if the download is not
+# the exact file we reviewed. Node publishes one tarball per CPU, so there is
+# one checksum per architecture (BuildKit sets TARGETARCH to amd64 or arm64).
+ARG TARGETARCH
+ARG NODE_VERSION=24.22.3
+ARG NODE_SHA256_AMD64=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+ARG NODE_SHA256_ARM64=6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c
+RUN case "$TARGETARCH" in \
+      amd64) node_arch=x64;   node_sha=$NODE_SHA256_AMD64 ;; \
+      arm64) node_arch=arm64; node_sha=$NODE_SHA256_ARM64 ;; \
+      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && apt-get update && apt-get install -y --no-install-recommends curl \
+ && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" \
+ && echo "${node_sha}  node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" | sha256sum -c - \
+ && tar -xJf "node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" -C /usr/local --strip-components=1 \
+ && rm "node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" \
+ && apt-get purge -y curl && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/*
