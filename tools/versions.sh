@@ -50,8 +50,9 @@ if xz --long-help | grep -q -- '--riscv'; then
 else
     echo "xz --riscv:      MISSING (xz 5.6 or later is needed)"; status=1
 fi
-march=$("$TRIPLE-gcc" -Q --help=target 2>/dev/null | sed -n 's/^ *-march= *//p')
+# Match the exact "-march=" line; plain sed also caught "-march=help".
+march=$("$TRIPLE-gcc" -Q --help=target 2>/dev/null | awk '$1 == "-march=" { print $2 }')
 echo "cross -march:    $march"
-case $march in rv32imac*) ;; *) echo "cross -march:    expected rv32imac...; wrong ISA"; status=1 ;; esac
+case $march in rv32imac*) ;; *) echo "cross -march:    expected rv32imac..., wrong ISA"; status=1 ;; esac
 
 exit $status
