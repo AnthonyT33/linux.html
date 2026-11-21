@@ -11,6 +11,27 @@
 # moving label; the digest names exactly one image, whichever registry serves it.
 FROM debian:stable-slim@sha256:fbfb4059d2127120aa05b6e6064523d2102552f0cf0026ddf0701c12f1f8f3e0
 
+# --- Apt snapshot ------------------------------------------------------------
+# The digest above fixes the base image, but `apt-get install` would still fetch
+# whatever Debian's mirror holds on build day. Pointing apt at snapshot.debian.org
+# at one timestamp (the date this base image was built) fixes every package too.
+# Check-Valid-Until is off because a snapshot's signed Release file expires, while
+# the packages themselves are still verified against Debian's signing keys.
+RUN printf '%s\n' \
+      'Types: deb' \
+      'URIs: http://snapshot.debian.org/archive/debian/20261104T212339Z/' \
+      'Suites: trixie trixie-updates' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      '' \
+      'Types: deb' \
+      'URIs: http://snapshot.debian.org/archive/debian-security/20261104T212339Z/' \
+      'Suites: trixie-security' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      > /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/10snapshot
+
 # --- Distro tools ----------------------------------------------------------
 # One RUN, one layer: install, then delete apt's package lists so they do not
 # stay in the image.
