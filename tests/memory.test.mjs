@@ -142,6 +142,8 @@ test('loads at the end of RAM, just below RAM and at 0 throw with size, kind and
     }
   }
   assert.throws(() => bus.load32(E), /0x80001000/);
+  assert.throws(() => bus.load8(0), /0x00000000/);
+  assert.throws(() => bus.load8(0xabcdef00), /0xabcdef00/);
 });
 
 test('stores at the end of RAM, just below RAM and at 0 throw and write nothing', () => {
@@ -245,6 +247,9 @@ test('device accesses never touch RAM and never call the other handler', () => {
   const dev = recordingDevice();
   bus.addDevice(0x10000000, 0x100, dev);
   bus.store32(0x10000004, 0xffffffff);
+  bus.store8(0x10000008, 1);
+  bus.store16(0x1000000c, 2);
+  assert.equal(dev.calls.length, 3);
   assert.ok(dev.calls.every(([kind]) => kind === 'store'));
   assert.ok(allZero(bus));
 });
@@ -297,6 +302,8 @@ test('addDevice rejects ranges that overlap RAM or an existing device and keeps 
   assert.throws(() => bus.addDevice(0x100000f0, 0x100, x), RangeError);
   assert.throws(() => bus.addDevice(0x0fffff00, 0x1000, x), RangeError);
   assert.equal(bus.load8(0x100000f0), 1);
+  assert.throws(() => bus.load8(0x10000100), MemoryAccessError);
+  assert.throws(() => bus.load8(0x0fffff00), MemoryAccessError);
   assert.deepEqual(a.calls, [['load', 0xf0, 1]]);
   assert.deepEqual(x.calls, []);
 });

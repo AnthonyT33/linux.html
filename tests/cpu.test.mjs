@@ -90,6 +90,14 @@ test('two steps run two instructions; pc is the current instruction address insi
   assert.strictEqual(cpu.pc, 0x80000008);
 });
 
+test('the handler receives the instruction word as unsigned even when bit 31 is set', () => {
+  const { bus, cpu, calls, h } = setup();
+  putWord(bus, 0, 0x8000008b);
+  cpu.register(CUSTOM0, h);
+  cpu.step();
+  assert.strictEqual(calls[0].instruction, 0x8000008b);
+});
+
 // --- x0 ---------------------------------------------------------------------
 
 test('x0 is forced back to 0 after a handler writes it, other registers keep their value', () => {
