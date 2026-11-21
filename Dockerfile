@@ -32,6 +32,51 @@ RUN printf '%s\n' \
       > /etc/apt/sources.list.d/debian.sources \
  && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/10snapshot
 
+# --- Buildroot cross-toolchain -----------------------------------------------
+# A cross-compiler runs on this machine but emits code for a different one
+# (here 32-bit RISC-V without an MMU). This is the slowest layer and rarely
+# changes, so it sits first: editing the lines below it keeps it cached.
+#
+# Part 1: what Buildroot itself needs on the host (its manual, "System
+# requirements"). Kept separate so a failed build does not redo the install.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bc \
+      build-essential \
+      bzip2 \
+      ca-certificates \
+      cpio \
+      file \
+      patch \
+      perl \
+      python3 \
+      rsync \
+      unzip \
+      wget \
+      xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+# Part 2: build only the toolchain (`make toolchain`) from a pinned Buildroot
+# release, install it to /opt/riscv32-nommu, then delete the sources and build
+# tree in the same layer so they never reach the final image.
+# BR2_I_KNOW_WHAT_I_AM_DOING allows building as root, which is fine in a
+# throwaway container.
+ARG BUILDROOT_VERSION=2026.02.3
+ARG BUILDROOT_SHA256=65528a544f1e07c2f5ec487beca483bd380a6af8351a45f3649a19a0e8b63de2
+COPY tools/buildroot-toolchain.defconfig /tmp/toolchain.defconfig
+RUN set -eux; \
+    export BR2_I_KNOW_WHAT_I_AM_DOING=y; \
+    cd /tmp; \
+    wget -nv "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.gz"; \
+    echo "${BUILDROOT_SHA256}  buildroot-${BUILDROOT_VERSION}.tar.gz" | sha256sum -c -; \
+    tar -xzf "buildroot-${BUILDROOT_VERSION}.tar.gz"; \
+    cd "buildroot-${BUILDROOT_VERSION}"; \
+    make O=/tmp/br-out BR2_DEFCONFIG=/tmp/toolchain.defconfig defconfig; \
+    make O=/tmp/br-out toolchain -j"$(nproc)"; \
+    cd /; \
+    rm -rf /tmp/buildroot-* /tmp/br-out /tmp/toolchain.defconfig
+ENV PATH="/opt/riscv32-nommu/bin:${PATH}"
+
 # --- Distro tools ----------------------------------------------------------
 # One RUN, one layer: install, then delete apt's package lists so they do not
 # stay in the image.

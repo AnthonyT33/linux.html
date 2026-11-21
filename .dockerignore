@@ -1,0 +1,4 @@
+# Build context: only what the Dockerfile COPYs. Keeps .git, .claude and
+# future build outputs out of the image and out of the build cache key.
+*
+!tools/buildroot-toolchain.defconfig
