@@ -8,3 +8,4 @@ Dockerfile   text eol=lf
 VERSION      text eol=lf
 Makefile     text eol=lf
 *.mjs        text eol=lf
+*.dts text eol=lf
