@@ -191,16 +191,16 @@ The largest risk is that Linux without an MMU is a shrinking niche, so the kerne
 | Licence obligations | The kernel is GPL-2.0, and the HTML file distributes a kernel binary | Publish the config, patches and exact source version alongside the file. This is not legal advice; confirm before a public release. |
 | Scope | Eight milestones in an unfamiliar field | Milestone 4 is a satisfying place to stop or pause |
 
-## Open decisions
+## Decisions
 
-Six choices remain for Anthony, and only the name is needed before the repo exists. Three were settled on 21 November 2026: the project is tiny Linux in the browser, inspector mode is in scope, and Claude Code writes all the code while Anthony reviews.
+All six open decisions were settled on 21 November 2026 (issues #1 to #6). Three earlier ones: the project is tiny Linux in the browser, inspector mode is in scope, and Claude Code writes all the code while Anthony reviews.
 
-- [ ] **Name** for the project and repo. Suggested: linux.html, the same as the file it produces. Alternates: Glassbox and Peekernel.
-- [ ] **Cap definition.** 1,048,576 bytes is proposed; 1,000,000 is the stricter reading of "1 MB".
-- [ ] **User programs.** Our own shell only, or a trimmed BusyBox if it fits?
-- [ ] **Boot messages.** Keeping them costs kernel bytes, but the scrolling log is the visible proof that this is real Linux.
-- [ ] **Build machine.** Linux or WSL2? The reference project reports about 20 minutes for a full build on Linux and more than 4 hours on WSL2.
-- [ ] **Licence** for our own code, given that the kernel is GPL-2.0.
+- [x] **Name:** Linux.html (#1). The file it produces stays `linux.html`.
+- [x] **Cap definition:** 1,048,576 bytes is the cap. `make size` also prints the margin to 1,000,000 so the stricter claim can be made if it holds (#2).
+- [x] **User programs:** our own shell and tools only. Revisit a trimmed BusyBox only if Milestone 7 leaves enough reserve (#3).
+- [x] **Boot messages:** keep them for the 1 MiB build. Dropping them is a measured stretch lever for 256 KiB (#4).
+- [x] **Build machine:** Linux, native or a cloud container. The toolchain stays in one container (#5).
+- [x] **Licence:** MIT for our own code. Kernel parts stay GPL-2.0, with the config, patches and exact source version published (#6).
 
 ## Repo layout and handoff to Claude Code
 
