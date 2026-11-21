@@ -1,0 +1,30 @@
+# Buildroot config for the REFERENCE QEMU boot (issue #12): a stock-style RV32
+# no-MMU kernel plus a BusyBox initramfs, used to prove the pinned kernel boots
+# to a shell on a second machine. Derived from Buildroot's own
+# configs/qemu_riscv32_nommu_virt_defconfig, with these deliberate changes:
+#   - kernel: the pinned tarball (tools/qemu-build.sh appends the location from
+#     kernel/VERSION) instead of Buildroot's 6.18.7
+#   - root filesystem: a cpio initramfs, not an ext2 disk on virtio-blk
+#   - ISA: rv32imac like our toolchain, not Buildroot's default with float
+#   - no DHCP/network setup, no host QEMU build
+# The kernel config is Buildroot's board/qemu/riscv32-virt/linux-nommu.config,
+# used as it comes. It is a reference, not our kernel (Milestone 5).
+
+BR2_riscv=y
+BR2_RISCV_32=y
+# BR2_RISCV_USE_MMU is not set
+BR2_riscv_custom=y
+BR2_RISCV_ISA_RVM=y
+BR2_RISCV_ISA_RVA=y
+BR2_RISCV_ISA_RVC=y
+BR2_KERNEL_HEADERS_6_18=y
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="board/qemu/riscv32-virt/linux-nommu.config"
+
+# Root filesystem as a cpio archive that QEMU hands over with -initrd.
+# BR2_TARGET_ROOTFS_TAR is not set
+BR2_TARGET_ROOTFS_CPIO=y
