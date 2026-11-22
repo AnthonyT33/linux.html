@@ -418,7 +418,8 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   t "R1 cold real build: an RV32 no-MMU M-mode Image"
   need "exit 0" test "$rrc" -eq 0
   need "Image is not empty" nonempty "$RT/r/build/kernel/Image"
-  for l in 'CONFIG_32BIT=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y' 'CONFIG_PAGE_OFFSET=0x80000000'; do
+  # No assertion about the link address: 6.18 has no CONFIG_PAGE_OFFSET here (the no-MMU kernel links at 0 unless PHYS_RAM_BASE_FIXED is set), and choosing it is #46's concern.
+  for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y'; do
     need "config has $l" hasline "$RT/r/build/kernel/config" "$l"
   done
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
