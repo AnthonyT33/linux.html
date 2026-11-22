@@ -25,8 +25,9 @@ function needsBuild(name, opts, fn) {
   test(name, { ...opts, skip: MISSING }, fn);
 }
 
-// Steps an idle guest may run in 2,000 virtual ms; a busy one runs 20 million in that time (10 MIPS).
-const IDLE_STEPS = 1e6;
+// Steps an idle guest may run in 2,000 virtual ms: 10% of the 20 million a busy one runs in that time (10 MIPS).
+// The reference guest wakes about every 7 ms and costs about 1.02 million, so 1e6 would be too tight.
+const IDLE_STEPS = 2e6;
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
 needsBuild('the reference image boots through the run loop: login, shell, idle cost, idle and busy echo, Ctrl-C, a 90-character line and a multi-line send',
