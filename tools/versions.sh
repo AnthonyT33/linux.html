@@ -30,6 +30,7 @@ show xz         xz --version
 show dtc        dtc --version
 show qemu-rv32  qemu-system-riscv32 --version
 show node       node --version
+show terser     terser --version
 show cross-gcc  "$TRIPLE-gcc" --version
 show cross-ld   "$TRIPLE-ld" --version
 

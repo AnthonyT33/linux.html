@@ -8,3 +8,5 @@ kernel/.cache/
 build/
 linux.html
 kernel/linux-*/
+# an npm ci of tools/terser outside the container
+node_modules/

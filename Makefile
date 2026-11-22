@@ -10,6 +10,13 @@
 
 IMAGE ?= linuxhtml-tools
 
+# The kernel and device tree that `all` and `size` pack. Until Milestone 5 they
+# are the reference inputs `ref-image` makes. (IMAGE is the Docker image's
+# name, hence KERNEL.) On the host, an override must be a path under the repo,
+# because only the repo is mounted into the container.
+KERNEL ?= build/ref/Image
+DTB    ?= build/dts/ref.dtb
+
 # DOCKER is the common part of every host-side container run.
 # MSYS_NO_PATHCONV stops Git Bash on Windows rewriting /work into a Windows path.
 DOCKER := MSYS_NO_PATHCONV=1 docker run --rm -e LHTML_IN_CONTAINER=1 -v "$(CURDIR)":/work -w /work
@@ -32,8 +39,9 @@ OUTPUTS := build linux.html
 # Not files: without this, a file named `test` or `clean` would make make skip the recipe.
 .PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot
 
-all: ## Build linux.html (not yet implemented)
-	@echo "make: building linux.html is not yet implemented (real build rules arrive in later milestones)" >&2; exit 1
+# Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
+all: ref-image ## Pack KERNEL and DTB into linux.html (tools/pack.js) and print its size report
+	@$(RUN) node tools/pack.js $(KERNEL) $(DTB) linux.html
 
 help: ## List the targets
 	@awk -F':.*## ' '/^[a-z-]+:.*## /{printf "  %-7s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -69,8 +77,10 @@ riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-test
 test: riscv-tests ref-image ## Run the tests (node --test)
 	@$(RUN) node --test
 
-size: ## Print per-component sizes, fail above the cap (not yet implemented)
-	@echo "make size: not yet implemented (there is no linux.html to measure yet)" >&2; exit 1
+# The report's `total` is the size of linux.html, so checking the file is the
+# same as checking `cap margin` >= 0.
+size: all ## Build linux.html as `all` does, then fail if it is above 1,048,576 bytes
+	@$(RUN) sh -c 'test $$(wc -c < linux.html) -le 1048576 || { echo "make size: linux.html is over the 1,048,576 B cap" >&2; exit 1; }'
 
 clean: ## Delete build outputs
 	@$(RUN) rm -rf $(OUTPUTS)

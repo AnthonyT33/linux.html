@@ -1,0 +1,8 @@
+{
+  "name": "linuxhtml-terser",
+  "private": true,
+  "description": "The minifier tools/pack.js runs, pinned to one exact version and installed by the Dockerfile with npm ci (see tools/README.md)",
+  "dependencies": {
+    "terser": "5.51.4"
+  }
+}
