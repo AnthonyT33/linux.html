@@ -766,3 +766,96 @@ test('R7 browser shortcuts Ctrl+minus, Ctrl+equals and Ctrl+0 are neither sent t
   assert.equal(a.prevented, 1);
   assert.equal(a.defaultPrevented, true);
 });
+
+// The boot timeline (issue #42). The default fake counts 1024 steps per batch and the boot batch is batch 1, so after batch k
+// m.steps is 1024 * k. says({ k: text }) prints text, with CRLF line ends as the guest does, in batch k.
+const says = (script) => ({ onBatch: (out, k) => { if (k in script) say(out, script[k]); } });
+
+test('T1 a stage is recorded at the batch that printed its marker, shown only while held, and kept over a resume', async () => {
+  const { m, pre, ctx, firePending, handler } = await controlPage(fakeMachine(undefined, says({
+    2: 'Linux version 6\r\n', 3: 'Run /init as init process\r\n', 4: 'login: ', 5: '~ # ',
+  })));
+  const keydown = handler('keydown');
+  const globalsAfterBoot = Object.getOwnPropertyNames(ctx).sort();
+  const text = 'Linux version 6\nRun /init as init process\nlogin: ';
+  for (let i = 0; i < 3; i++) firePending();
+  assert.equal(m.steps, 4096);
+  assert.equal(pre.textContent, text, 'no timeline while running');
+
+  press(keydown, 'F8');
+  assert.equal(pre.textContent.trimEnd(), text + D + S + '\n2048 Linux version\n3072 init process\n4096 login:\n- # \n4096 now');
+
+  press(keydown, 'F8');
+  assert.equal(pre.textContent, text + '~ # ', 'no timeline after the resume');
+
+  firePending();
+  press(keydown, 'F8');
+  assert.equal(pre.textContent.trimEnd(), text + '~ # ' + D + S + '\n2048 Linux version\n3072 init process\n4096 login:\n5120 # \n6144 now');
+  assert.deepStrictEqual(Object.getOwnPropertyNames(ctx).sort(), globalsAfterBoot, 'recording stages and drawing the timeline leave no global behind');
+});
+
+test('T2 a marker split across two batches is found at the batch that completes it, and two stages in one batch share its count', async () => {
+  const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, says({
+    2: 'Linux ver', 3: 'sion 6\r\nRun /init as init process\r\n', 4: 'z',
+  })));
+  for (let i = 0; i < 3; i++) firePending();
+  press(handler('keydown'), 'F8');
+  assert.equal(pre.textContent.trimEnd(), 'Linux version 6\nRun /init as init process\nz' + D + S
+    + '\n3072 Linux version\n3072 init process\n- login:\n- # \n4096 now');
+});
+
+test('T3 stages are recorded only in order: login: and # printed before the kernel line stay unreached', async () => {
+  const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, says({
+    2: 'login: \r\n# \r\n', 3: 'Linux version 6\r\n',
+  })));
+  for (let i = 0; i < 2; i++) firePending();
+  press(handler('keydown'), 'F8');
+  assert.equal(pre.textContent.trimEnd(), 'login: \n# \nLinux version 6\n' + D + S
+    + '\n3072 Linux version\n- init process\n- login:\n- # \n3072 now');
+});
+
+test('T4 a recorded count is fixed, and the now line is read again at every render', async () => {
+  const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, says({ 2: 'Linux version\r\n' })));
+  const keydown = handler('keydown');
+  const text = 'Linux version\n';
+  const tl = (now) => `\n2048 Linux version\n- init process\n- login:\n- # \n${now} now`;
+  firePending();
+
+  press(keydown, 'F8');
+  assert.equal(pre.textContent.trimEnd(), text + D + S + tl(2048));
+  press(keydown, 'F9');
+  assert.equal(pre.textContent.trimEnd(), text + D + S + tl(2049));
+  press(keydown, 'F9');
+  assert.equal(pre.textContent.trimEnd(), text + D + S + tl(2050));
+  nav(keydown, 'PageDown');
+  assert.equal(pre.textContent.trimEnd(), text + D + MAP_DEFAULT + view(0x80000100) + tl(2050));
+});
+
+test('T5 the held text never feeds the scan: its own label and the view ASCII holding the marker record nothing', async () => {
+  const { m, pre, firePending, handler } = await controlPage(fakeMachine(undefined, { onBatch: (out, k) => { if (k >= 2) say(out, 'x'); } }));
+  const keydown = handler('keydown');
+  m.cpu.bus.ram.set(Buffer.from('Linux version'));
+  const marked = view(0x80000000, zeroRow, rowOf(0x80000000, '4c 69 6e 75 78 20 76 65 72 73 69 6f 6e 00 00 00', 'Linux version...'));
+  const held = (when, expectView) => {
+    if (expectView) assert.equal(viewOf(pre), marked, `${when}: the view holds the marker as ASCII`);
+    assert.equal(tlOf(pre), TL0(m.steps), when);
+  };
+
+  press(keydown, 'F8');
+  held('F8', true);
+  nav(keydown, 'PageDown');
+  held('PageDown', false);
+  nav(keydown, 'PageUp');
+  held('PageUp', true);
+  nav(keydown, 'Home');
+  held('Home', true);
+  press(keydown, 'F9');
+  held('F9', true);
+
+  press(keydown, 'F8');
+  assert.equal(pre.textContent, 'x', 'resumed, the held text is gone');
+  firePending();
+  press(keydown, 'F8');
+  assert.equal(m.steps, 3073);
+  held('F8 after the resume batch printed over a held screen', true);
+});
