@@ -427,9 +427,10 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   echo "  cold: $(tail -n 1 "$RT/o")"
   cp "$RT/r/build/kernel/Image" "$RT/Image1" 2>/dev/null
   rrun
-  t "R2 warm real build: nothing recompiles and the Image is identical"
+  # kbuild always rebuilds these two (build number and date), so they are the only CC lines allowed.
+  t "R2 warm real build: only the version objects recompile and the Image is identical"
   need "exit 0" test "$rrc" -eq 0
-  need "no '  CC ' line" test -z "$(grep '^  CC ' "$RT/o")"
+  need "no '  CC ' line except init/version.o and init/version-timestamp.o" test -z "$(grep '^  CC ' "$RT/o" | grep -vE '^  CC +init/(version|version-timestamp)\.o *$')"
   need "Image identical to the cold build's" cmp -s "$RT/Image1" "$RT/r/build/kernel/Image"
   fin
   echo "  warm: $(tail -n 1 "$RT/o")"
