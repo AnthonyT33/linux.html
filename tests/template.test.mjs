@@ -102,7 +102,10 @@ async function bootedPage() {
   vm.runInContext(script, ctx);
   const image = new Uint8Array(3), dtb = new Uint8Array(4);
   vm.runInContext('boot', ctx)(image, dtb);
-  const handler = (type) => [ctx['on' + type], document['on' + type], listeners[type]].find((f) => typeof f === 'function');
+  // A browser's Window has on<type> only for some events: keydown yes, paste no (oncopy/oncut/onpaste live on Document and
+  // HTMLElement), so assigning a bare global onpaste makes a plain variable that no event ever reaches.
+  const windowHas = new Set(['keydown']);
+  const handler = (type) => [windowHas.has(type) ? ctx['on' + type] : undefined, document['on' + type], listeners[type]].find((f) => typeof f === 'function');
   return { m, pre, calls, image, dtb, handler };
 }
 
@@ -144,7 +147,7 @@ test('P5 boot wires the machine, the loop and keydown: mapped keys reach the gue
 test('P6 boot wires paste: the clipboard text, read as text, goes to the guest with its CRLF as CR', async () => {
   const { m, handler } = await bootedPage();
   const paste = handler('paste');
-  assert.equal(typeof paste, 'function', 'a paste handler');
+  assert.equal(typeof paste, 'function', 'no paste handler is delivered: document.onpaste is not set (a bare global onpaste is inert in a browser, Window has no onpaste)');
   const asked = [];
   const before = m.rx.length;
   paste({ clipboardData: { getData: (type) => (asked.push(type), 'ls\r\n') }, preventDefault() {} });
