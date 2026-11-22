@@ -1,6 +1,8 @@
 // RV32I, the whole base integer set: LUI, AUIPC, OP-IMM (0x13) and OP (0x33),
-// the loads (LOAD 0x03) and stores (STORE 0x23), and control flow: the
-// conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F).
+// the loads (LOAD 0x03) and stores (STORE 0x23), control flow: the
+// conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F), and the
+// system instructions: FENCE and FENCE.I (MISC-MEM 0x0F), ECALL and EBREAK
+// (SYSTEM 0x73).
 //
 // Every instruction is one 32-bit word; the low 7 bits (the opcode) pick the
 // handler in cpu.js. The rest of the word is laid out by format:
@@ -61,11 +63,36 @@
 // runs after every handler completes it and keeps pc unsigned, so step()
 // needs no "pc was changed" flag. cpu.pc holds the unfinished value only for
 // the rest of the handler, where nothing reads it.
+//
+// FENCE orders this hart's memory accesses as other harts and devices see
+// them, and FENCE.I makes earlier stores visible to instruction fetch. There
+// is one hart, every load and store completes in program order before the
+// next instruction starts, and every step() fetches through the Bus with no
+// decoded-instruction cache, so there is nothing to order or flush: both are
+// no-ops and only pc moves. Their unused rd/rs1 fields, FENCE's fm/pred/succ
+// bits and FENCE.I's immediate are ignored, as the manual requires of a base
+// implementation (so FENCE.TSO and PAUSE are plain fences). Caveat: if a
+// later speed slice adds a decode cache, FENCE.I must flush it.
+//
+// ECALL and EBREAK are requests to the execution environment. In Linux, a
+// user program's ECALL is a system call that traps into the kernel; EBREAK is
+// the debugger breakpoint. Until traps exist (Milestone 3) the environment is
+// a host hook: cpu.ecall(cpu, word), an optional property the host sets on
+// the Cpu after rv32i(cpu). It runs with cpu.pc still on the instruction and
+// the registers as they were; word (0x00000073 or 0x00100073, so word >> 20
+// is 0 or 1) tells the two apart. If it returns, step() moves pc past the
+// instruction as usual, or to `target` if the hook set pc = target - 4. If it
+// throws, the error leaves step() unchanged and pc stays on the instruction.
+// With no hook, both are illegal. Only those two exact SYSTEM words are
+// legal: CSR instructions, MRET, SRET, WFI, SFENCE.VMA and any stray bit are
+// rejected before the hook runs. See the SYSTEM handler for the Milestone 3
+// seam.
 
 import { IllegalInstructionError } from './cpu.js';
 
-// Shared by the three handlers that reject reserved encodings: a call in a
-// `&&` chain is shorter than an `if` with its own throw at each site.
+// Shared by every handler that rejects reserved encodings: a call in a `&&`
+// chain is shorter than an `if` with its own throw at each site. It also has
+// the handler signature, so it doubles as the "no ecall hook" default.
 const illegal = (cpu, word) => { throw new IllegalInstructionError(cpu.pc, word); };
 
 // Indexed by funct3; `sub` is bit 30 where it selects SUB or SRA.
@@ -170,4 +197,19 @@ export const rv32i = cpu => {
   [0x13, 0x33].map(opcode => (cpu.register(opcode, arith), cpu.register(opcode + 4, upper), cpu.register(opcode - 16, memory)));
   // Listed rather than a stride loop, which would also claim the reserved 0x6B.
   [0x63, 0x67, 0x6f].map(opcode => cpu.register(opcode, jump));
+  // MISC-MEM: FENCE and FENCE.I are funct3 0 and 1, the two values with
+  // funct3 bits 2:1 clear, so the handler is only that legality check.
+  cpu.register(0x0f, (cpu, word) => word >> 13 & 3 && illegal(cpu, word));
+  // SYSTEM: once the opcode is 0x73, `word >> 7 & -8193` is zero only for
+  // ECALL and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
+  // masked out; `>>` makes a word with bit 31 set negative, never zero. Then
+  // one call site serves all three cases: the illegal word, the hook, and
+  // `illegal` again as the "no host" default. cpu.ecall is read here, at run
+  // time, so a host can install, swap or remove it between steps.
+  //
+  // Milestone 3 seam: that fallback slot is where ECALL/EBREAK trap entry
+  // (causes 11 and 3) goes, and `illegal` becomes an illegal-instruction trap
+  // (cause 2) for every handler at once. CSR instructions, MRET and WFI then
+  // join the legal set here, or a replacement 0x73 handler is registered.
+  cpu.register(0x73, (cpu, word) => (word >> 7 & -8193 ? illegal : cpu.ecall || illegal)(cpu, word));
 };

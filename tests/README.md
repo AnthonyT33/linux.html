@@ -7,6 +7,7 @@ RISC-V instruction tests and a boot test that waits for a shell prompt, run with
 - `rv32i.test.mjs`: the RV32I arithmetic and logic instructions in `emulator/rv32i.js` (LUI, AUIPC, OP-IMM, OP, reserved encodings).
 - `rv32i-mem.test.mjs`: the RV32I loads and stores in `emulator/rv32i.js` (widths, sign and zero extension, S-type offsets, little-endian order, misaligned accesses, address wrap, Bus faults, reserved encodings).
 - `rv32i-jump.test.mjs`: the RV32I branches and jumps in `emulator/rv32i.js` (BEQ to BGEU decisions, B and J immediate bits, JAL and JALR links, rd == rs1, bit 0 cleared, pc wrap, faults at the target, reserved encodings).
+- `rv32i-system.test.mjs`: the RV32I system instructions in `emulator/rv32i.js` (FENCE and FENCE.I as no-ops, ECALL and EBREAK through the `cpu.ecall` hook, the riscv-tests pass tail, illegal MISC-MEM and SYSTEM words).
 
 The shell tests (`makefile-test.sh` and the other `*-test.sh` files) are not found by `node --test`. `makefile-test.sh` checks the Makefile itself and is run by hand inside the container:
 
