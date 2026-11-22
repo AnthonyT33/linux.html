@@ -1,8 +1,8 @@
 // RV32I, the whole base integer set: LUI, AUIPC, OP-IMM (0x13) and OP (0x33),
 // the loads (LOAD 0x03) and stores (STORE 0x23), control flow: the
 // conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F), and the
-// system instructions: FENCE and FENCE.I (MISC-MEM 0x0F), ECALL and EBREAK
-// (SYSTEM 0x73). Plus the M extension: MUL, MULH, MULHSU, MULHU, DIV, DIVU,
+// system instructions: FENCE and FENCE.I (MISC-MEM 0x0F), ECALL, EBREAK,
+// WFI and MRET (SYSTEM 0x73). Plus the M extension: MUL, MULH, MULHSU, MULHU, DIV, DIVU,
 // REM and REMU, which are OP words with funct7 0x01, the A extension's
 // word ops: LR.W, SC.W and the nine AMOs (AMO 0x2F), and Zicsr: CSRRW, CSRRS,
 // CSRRC and their immediate forms CSRRWI, CSRRSI, CSRRCI (SYSTEM 0x73).
@@ -29,8 +29,8 @@
 // Loads and stores: memory is little-endian (the lowest address holds the
 // least significant byte), which the Bus handles. LB and LH sign-extend the
 // value they read (byte 0x80 becomes -128), LBU and LHU zero-extend it (0x80
-// stays 128). Misaligned addresses are allowed and behave like aligned ones;
-// Milestone 3 (traps) may revisit that.
+// stays 128). Misaligned addresses are allowed and behave like aligned ones,
+// which the ISA permits; they never trap.
 //
 // Sign extension: the I immediate is a signed 12-bit number, so its top bit
 // (bit 31 of the word) fills everything above it. The handler gets the word
@@ -78,9 +78,8 @@
 // before writing rd, so rd == rs1 works. Targets and links wrap mod 2**32.
 //
 // Targets are not checked for alignment: an address outside memory faults on
-// the next fetch, and a 2-aligned one in RAM just runs. Milestone 3 (traps)
-// and Milestone 7 (C extension, where 2-aligned targets become legal) revisit
-// that.
+// the next fetch (cause 1, mepc the target), and a 2-aligned one in RAM just
+// runs, which the C extension (Milestone 7) makes legal anyway.
 //
 // A taken jump sets cpu.pc = target - 4, and the `pc + 4 >>> 0` that step()
 // runs after every handler completes it and keeps pc unsigned, so step()
@@ -99,17 +98,20 @@
 //
 // ECALL and EBREAK are requests to the execution environment. In Linux, a
 // user program's ECALL is a system call that traps into the kernel; EBREAK is
-// the debugger breakpoint. Until traps exist (Milestone 3) the environment is
-// a host hook: cpu.ecall(cpu, word), an optional property the host sets on
-// the Cpu after rv32i(cpu). It runs with cpu.pc still on the instruction and
-// the registers as they were; word (0x00000073 or 0x00100073, so word >> 20
-// is 0 or 1) tells the two apart. If it returns, step() moves pc past the
-// instruction as usual, or to `target` if the hook set pc = target - 4. If it
-// throws, the error leaves step() unchanged and pc stays on the instruction.
-// With no hook, both are illegal. Of the SYSTEM words with funct3 0 or 4,
-// only those two are legal: MRET, SRET, WFI, SFENCE.VMA, funct3 4 (reserved)
-// and any stray bit are rejected before the hook runs. See the SYSTEM
-// handler for the Milestone 3 seam.
+// the debugger breakpoint. Both trap (see cpu.js): ECALL with cause 8 + p
+// (8 from U, 11 from M), EBREAK with 3. WFI waits for an interrupt, and a
+// no-op is a legal wait: step() checks interrupts before every fetch anyway.
+// There is no TW bit and no S-mode, so WFI is legal in U too. MRET returns
+// from a trap: p = MPP, MIE = MPIE, MPIE = 1, MPP = 0 (other mstatus bits
+// kept), pc = mepc; in U it is illegal. Of the SYSTEM words with funct3 0 or
+// 4, only those four exact words are legal: SRET, URET, SFENCE.VMA, funct3
+// 4 (reserved) and any stray rd or rs1 bit are illegal.
+//
+// Privilege is cpu.p: 3 for M, 0 for U. A CSR number's bits 9:8 give the
+// lowest mode that may touch it, and every implemented CSR is M-level (3),
+// so the rule "bits 9:8 above p is illegal" is the same as "every Zicsr word
+// in U is illegal", which is the form the code tests. The field rule must
+// replace it once a U-level CSR (a counter) exists.
 //
 // CSRs (control and status registers) are 32-bit machine registers outside
 // the 32 general ones, named by a 12-bit number in word bits 31:20. A Zicsr
@@ -119,15 +121,16 @@
 // and old are read before anything is written, so rd == rs1 works.
 //
 // The CSR file is cpu.c, an Int32Array(4096) indexed by CSR number, one per
-// Cpu, created by rv32i(cpu), so cpu.js does not change. A typed array needs
-// no name-to-slot mapping, and the short name matters because property names
-// survive minification. Host code (the riscv-tests stub now; trap entry and
-// devices in Milestone 3) writes cpu.c directly, without masks; only CSR
-// instructions apply them. The implemented CSRs, machine mode only:
+// Cpu, created by the Cpu constructor. A typed array needs no name-to-slot
+// mapping, and the short name matters because property names survive
+// minification. Host code (trap entry, MRET and devices) writes cpu.c
+// directly, without masks; only CSR instructions apply them. The
+// implemented CSRs, machine mode only:
 //
-//   mstatus  0x300  mask 0x1888 (MIE bit 3, MPIE 7, MPP 12:11; no effect yet)
-//   misa     0x301  mask 0, reads 0x40001101: MXL 1 (RV32) in bits 31:30,
-//                   and the extension letters A (bit 0), I (8) and M (12)
+//   mstatus  0x300  mask 0x1888 (MIE bit 3, MPIE 7, MPP 12:11)
+//   misa     0x301  mask 0, reads 0x40101101: MXL 1 (RV32) in bits 31:30,
+//                   and the extension letters A (bit 0), I (8), M (12)
+//                   and U (20)
 //   mie      0x304  mask 0x888 (MSIE, MTIE, MEIE)
 //   mtvec    0x305  mask 0xFFFFFFFC: direct mode only, so the mode bits read 0
 //   mscratch 0x340, mcause 0x342, mtval 0x343  mask 0xFFFFFFFF
@@ -150,18 +153,16 @@
 // the equal form old ^ change & mask, where change is the bits the op would
 // flip: RW src ^ old, RS src & ~old, RC old & src (shorter, one mask read).
 //
+// MPP is WARL too, with legal values 0 (U) and 3 (M): after any guest write
+// to mstatus, bit 11 takes bit 12's value, so 1 reads as 0 and 2 as 3. Trap
+// entry and MRET only ever write legal values, so they need no fix-up.
+//
 // CSRRS and CSRRC (and their I forms) with an rs1 *field* of 0 do not write,
 // even when another register or immediate holds 0; CSRRW(I) always writes.
 // That is how `csrr` reads a read-only CSR, those whose number has bits
 // 11:10 = 3, without a fault, and a write to one is illegal. Every legal
 // step still stores, because a no-write form changes no bit (src is 0): the rule only decides legality. The legality test
 // comes first, so an illegal word changes no register, CSR or pc.
-//
-// Milestone 3 seam (#26): trap entry writes mepc, mcause, mtval and mstatus
-// in cpu.c and jumps to mtvec (whose mask already keeps it aligned); MRET
-// reads mepc; devices set mip bits; `illegal` becomes a trap; and the check
-// "CSR bits 9:8 above the current privilege mode is illegal" joins the
-// legality test.
 //
 // Atomics: an AMO word is R-type with funct3 2 (a 32-bit word), and
 // funct5 (bits 31:27) picks the op:
@@ -184,29 +185,29 @@
 // either way, so a lost race makes the guest's LR/SC loop retry. The
 // reservation is the property cpu.r, one per Cpu: the address as an int32,
 // or "none", which is any value no int32 is === to. A fresh Cpu has none
-// (undefined, so cpu.js does not set it), and SC leaves its own result
-// there, true (failed) or the store's undefined (succeeded): none either
-// way. Only LR and SC touch it. Ordinary stores and AMOs neither set nor
-// break a reservation, which the ISA allows on one hart, and a failing SC
-// does not touch the Bus.
+// (undefined), and SC leaves its own result there, true (failed) or the
+// store's undefined (succeeded): none either way. Trap entry also sets none
+// (see cpu.js), so a handler's SC can never pair with an LR from before the
+// trap; the privileged spec does not require it, and Linux also clears it
+// itself (a dummy SC on exception return). Ordinary stores and AMOs neither
+// set nor break a reservation, which the ISA allows on one hart, and a
+// failing SC does not touch the Bus.
 //
 // aq and rl (bits 26 and 25) ask for acquire/release ordering against other
 // harts and devices. One hart completes every access in program order, so
-// they are ignored, like FENCE. Misaligned addresses are not checked, the
-// same default as loads and stores: the ISA wants a trap there (without
-// Zam), but Linux's atomics are always aligned; Milestone 3 decides.
+// they are ignored, like FENCE.
 //
-// Milestone 3 seam: trap entry sets cpu.r to none (one assignment), so a
-// handler's SC can never pair with an LR from before the trap. The
-// privileged spec does not require it, and Linux also clears it itself (a
-// dummy SC on exception return). Until then nothing traps, so nothing does.
-
-import { IllegalInstructionError } from './cpu.js';
+// Two deviations from the A spec, both kept because Linux's atomics are
+// aligned and never fault (fixing both costs about 30 B): a misaligned AMO
+// runs like an aligned one, where the spec wants a trap without Zam, and an
+// AMO whose read faults reports a load fault (5) where spike reports a
+// store fault (7).
 
 // Shared by every handler that rejects reserved encodings: a call in a `&&`
-// chain is shorter than an `if` with its own throw at each site. It also has
-// the handler signature, so it doubles as the "no ecall hook" default.
-const illegal = (cpu, word) => { throw new IllegalInstructionError(cpu.pc, word); },
+// chain is shorter than an `if` with its own throw at each site. It throws
+// a trap cause for step() to catch (see cpu.js): 2, illegal instruction, by
+// default; ECALL and EBREAK pass their own.
+const illegal = (cause = 2) => { throw cause; },
   // The write mask of each writable CSR (see the header); a key's presence
   // means implemented. The read-only ones are a range test in the handler,
   // shorter than four more keys.
@@ -254,7 +255,7 @@ const arith = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, funct7 = wor
   // which the check leaves only for 0x01, and 0 in OP-IMM, where those bits
   // are immediate. In OP-IMM funct3 0 (ADDI), bit 30 is not SUB either.
   regs[word >> 7 & 31] = (isOp || funct3 % 4 == 1) && funct7 > !!isOp && (funct7 & 95 || funct3 % 5)
-    ? illegal(cpu, word)
+    ? illegal()
     : alu[funct3 | funct7 % 2 * isOp / 4](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
 
 // LUI (0x37) and AUIPC (0x17) differ only in opcode bit 5: AUIPC adds the
@@ -268,7 +269,8 @@ const upper = (cpu, word) => cpu.regs[word >> 7 & 31] = (word & -4096) + (word &
 // The Bus does the rest: it wraps the address with `>>> 0`, assembles bytes
 // little-endian, checks the whole range before touching anything (so a fault
 // changes nothing), and takes any byte address, so misaligned accesses just
-// work. The RISC-V spec allows that; Milestone 3 (traps) may revisit it.
+// work, as the RISC-V spec allows. A Bus fault becomes a load (5) or store
+// (7) access-fault trap in step().
 // A load into x0 still goes to the Bus, so it can still fault; step() then
 // re-zeroes x0. The locals are default parameters, as in arith.
 const memory = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, rd = word >> 7 & 31, isStore = word & 32,
@@ -290,7 +292,7 @@ const memory = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, rd = word >
   // result (undefined, shifted to 0) is dropped. rd is written only after
   // the Bus returns, so a faulting load leaves it alone.
   regs[rd | isStore] = 0xf8c8 >> funct3 + isStore / 4 & 1
-    ? illegal(cpu, word)
+    ? illegal()
     : cpu.bus.go(
       regs[word >> 15 & 31] + (isStore ? word >> 20 & -32 | rd : word >> 20),
       1 << (funct3 & 3),
@@ -311,7 +313,7 @@ const jump = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, a = regs[word
   // JAL lands on bits 24 to 31, all clear, as it has no funct3. Tested
   // first, so an illegal word throws before anything is written.
   0xfe0c >> funct3 + (word & 12) * 2 & 1
-    ? illegal(cpu, word)
+    ? illegal()
   // JAL and JALR: the link uses cpu.pc before it moves. The J immediate keeps
   // imm's sign (bits 20 up) and imm[10:1]; imm[19:12] are word bits 19:12 in
   // place, and imm[11] is word bit 20. `& -2` clears JALR's bit 0 and leaves
@@ -337,7 +339,7 @@ export const rv32i = cpu => {
   [0x63, 0x67, 0x6f].map(opcode => cpu.register(opcode, jump));
   // MISC-MEM: FENCE and FENCE.I are funct3 0 and 1, the two values with
   // funct3 bits 2:1 clear, so the handler is only that legality check.
-  cpu.register(0x0f, (cpu, word) => word >> 13 & 3 && illegal(cpu, word));
+  cpu.register(0x0f, (cpu, word) => word >> 13 & 3 && illegal());
   // AMO (see the header). The locals are spare parameters, so the handler is
   // one expression: step() always calls it with exactly two arguments, so
   // the defaults always run, left to right, and a and b are read before rd is
@@ -358,41 +360,40 @@ export const rv32i = cpu => {
     // flips it for MAX and MAXU. Of the rest only SWAP has bit 0 set and
     // only LR bit 1, and LR reserves a instead of storing.
     regs[word >> 7 & 31] = word >> 12 & 7 ^ 2 || funct5 > 3 && funct5 & 3 || funct5 == 2 && rs2
-      ? illegal(cpu, word)
+      ? illegal()
       : funct5 - 3
       ? (r = alu[0x33227640 >> funct5 & 15](m = bus.go(a, 4) | 0, b),
         funct5 & 2 ? cpu.r = a : bus.go(a, 4, funct5 & 1 ? b : funct5 > 15 ? r ^ funct5 >> 2 & 1 ? m : b : r), m)
       : cpu.r = cpu.r !== a || bus.go(a, 4, b));
-  // The CSR file (see the header): every entry resets to 0 except misa.
-  (cpu.c = new Int32Array(4096))[0x301] = 0x40001101;
   // SYSTEM. funct3 1 to 3 and 5 to 7 (bits 1:0 nonzero) are Zicsr; funct3 is
   // left unmasked, since only its low bits are tested. The locals are spare
   // parameters, as in the AMO handler, so src and old are read before the
-  // stores. n is the CSR number and s the rs1 field.
-  cpu.register(0x73, (cpu, word, regs = cpu.regs, n = word >>> 20, s = word >> 15 & 31, funct3 = word >> 12,
-    old = cpu.c[n], src = funct3 & 4 ? s : regs[s]) =>
-    // rd is 0 in the two legal funct3 0 words, so the store is harmless there.
+  // stores. n is the CSR number, s the rs1 field, and v starts undefined.
+  cpu.register(0x73, (cpu, word, regs = cpu.regs, c = cpu.c, n = word >>> 20, s = word >> 15 & 31, funct3 = word >> 12,
+    old = c[n], src = funct3 & 4 ? s : regs[s], v) =>
+    // rd is 0 in the legal funct3 0 words, so the store is harmless there.
     regs[word >> 7 & 31] = funct3 & 3
-      // Illegal: a number neither in the table nor in 0xF11 to 0xF14, or a
-      // write to a read-only number (bits 11:10 = 3, so above 3071). A write
-      // is a nonzero rs1 field or CSRRW(I), whose funct3 bit 1 is clear.
-      ? !(n in csrMasks) && n - 0xf11 >>> 0 > 3 || n > 3071 && s | ~funct3 & 2
-        ? illegal(cpu, word)
+      // Illegal: any Zicsr word in U (p 0), a number neither in the table
+      // nor in 0xF11 to 0xF14, or a write to a read-only number (bits 11:10
+      // = 3, so above 3071). A write is a nonzero rs1 field or CSRRW(I),
+      // whose funct3 bit 1 is clear.
+      ? !cpu.p || !(n in csrMasks) && n - 0xf11 >>> 0 > 3 || n > 3071 && s | ~funct3 & 2
+        ? illegal()
         // A read-only CSR has no mask: `& undefined` is 0, so its no-write
-        // form stores old unchanged.
-        : (cpu.c[n] = old ^ (funct3 & 2 ? funct3 & 1 ? old & src : src & ~old : src ^ old) & csrMasks[n], old)
-      // Once the opcode is 0x73, `word >> 7 & -8193` is zero only for ECALL
-      // and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
-      // masked out; `>>` makes a word with bit 31 set negative, never zero.
-      // Then one call site serves all three cases: the illegal word, the
-      // hook, and `illegal` again as the "no host" default. cpu.ecall is read
-      // here, at run time, so a host can install, swap or remove it between
-      // steps.
-      : (word >> 7 & -8193 ? illegal : cpu.ecall || illegal)(cpu, word));
-  // Milestone 3 seam: the ecall fallback slot is where ECALL/EBREAK trap
-  // entry (cause 8 from U-mode, 11 from M-mode, and 3) goes, and `illegal`
-  // becomes an illegal-instruction trap (cause 2) for every handler at once;
-  // step()'s own unregistered-opcode throw must become one too. MRET and WFI
-  // then join the legal set here, and the privilege check the CSR legality
-  // test (see the header).
+        // form stores old unchanged. Then MPP is made legal in mstatus:
+        // bit 11 takes bit 12's value.
+        : (c[n] = (v = old ^ (funct3 & 2 ? funct3 & 1 ? old & src : src & ~old : src ^ old) & csrMasks[n])
+          ^ (n == 0x300 && (v >> 1 ^ v) & 2048), old)
+      // MRET, legal only in M (p 3 is truthy, 0 is not): p = MPP, MIE =
+      // MPIE, MPIE = 1, MPP = 0, and the jump to mepc, which step()'s + 4
+      // completes.
+      : word == 0x30200073 && cpu.p
+      ? (cpu.p = (v = c[0x300]) >> 11 & 3, c[0x300] = v & ~0x1888 | v >> 4 & 8 | 128, cpu.pc = c[0x341] - 4)
+      // WFI is a no-op (0 stored into x0). Otherwise, once the opcode is
+      // 0x73, `word >> 7 & -8193` is zero only for ECALL and EBREAK:
+      // EBREAK's one extra bit, 20, lands on bit 13 and is masked out, and
+      // `>>` makes a word with bit 31 set negative, never zero. Their causes
+      // are 3 for EBREAK (word >> 20 is 1) and 8 + p for ECALL (8 from U, 11
+      // from M); every other word is illegal.
+      : word - 0x10500073 && illegal(word >> 7 & -8193 ? 2 : word >> 20 ? 3 : 8 + cpu.p));
 };

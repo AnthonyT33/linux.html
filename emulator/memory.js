@@ -17,7 +17,7 @@
 export const RAM_BASE = 0x80000000;
 export const DEFAULT_RAM_SIZE = 0x4000000; // 64 MiB, like the reference machine
 
-/** '0x' plus 8 lowercase hex digits; shared with cpu.js for error messages. */
+/** '0x' plus 8 lowercase hex digits, for error messages. */
 export const hex = n => '0x' + (n >>> 0).toString(16).padStart(8, '0');
 
 /** Thrown when an access is not wholly inside RAM or inside one device. */
@@ -69,7 +69,8 @@ export class Bus {
   // The one place every access goes through: a load when value is undefined,
   // otherwise a store. All `size` bytes must fit in one region, and the
   // check comes before any call, so a rejected store writes nothing.
-  // rv32i.js calls this directly for loads and stores, passing the width.
+  // cpu.js (the fetch) and rv32i.js (loads and stores) call this directly,
+  // passing the width.
   go(addr, size, value) {
     addr >>>= 0; // registers are signed int32; the bus works in unsigned addresses
     for (const [base, end, device] of this.regions) if (addr >= base && addr + size <= end)
