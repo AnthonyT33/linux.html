@@ -126,6 +126,16 @@ The UART (`emulator/uart.js`, 105 B minified) holds no register file: only LCR i
 ### Two exact values as chained subtractions
 The syscon (`emulator/syscon.js`, 73 B minified) has no state: `load(){}` returns undefined, which the Bus mask turns into 0 (also exactly what regmap's read-before-write needs), and the raw stored value is the reason, so the device carries no strings or exit codes. The two-value match is `v - 0x5555 && v - 0x7777 || stop(v)`: a difference is 0 only on an exact match, and `a && b || call` is 1 B shorter than `v == a | v == b && call` (74 B). The same `x || call` shape is in the UART's THR test. No offset or width decode: Linux makes one 32-bit store at offset 0, and an `sb` can never match. (#29)
 
+### A disassembler is one table and one template language
+`emulator/disasm.js` is 1,337 B minified (898 B gzipped). It was estimated at ~1,050 B; the overrun came from the per-family special cases (AMO names and suffixes, the exact SYSTEM words, CSR immediate forms, OP-IMM's `i`). What kept it there:
+- One string table with a `|`-separated entry per `opcode >> 2`: operand template first, then the names in key order. A reserved encoding is an empty or missing name slot, so it prints `.word` with no legality code.
+- Bit 5 of the opcode is flipped by `op ^ 35` before indexing, so the 21 entries pack with no gaps; a word whose low bits are not 11 gives a fractional index and finds nothing (about -12 B together).
+- Templates use digits 0-9 for operands, expanded by one `replace` (-28 B against letters).
+- Names built from names: OP-IMM is OP's list plus `i` (`sltu` to `sltiu` by `/u?$/`), CSR immediates add `i`, AMO is `amo` + name + `.w` + suffix. CSR names live in the register string without their leading `m`.
+- One hex formatter and one `word >> 20` for every immediate; FENCE sets from one `[4, 8].map`.
+- Locals as spare default parameters (as in `rv32i.js`), so the function is one expression. Cost: calling it with a third argument corrupts decoding (`words.map(disasm)` is wrong); callers pass exactly `(word, pc)`.
+Tried and rejected: template literal with newline separators (+20 B, terser escapes them), a separate OP-IMM name list (+30), generated register names, regex or `indexOf` CSR lookup, `m` stored in the CSR strings (+2 to +3). Cut-first if the inspector budget ever needs it: CSR names (about 100 B), which then print as hex. (#30)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
