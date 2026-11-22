@@ -306,6 +306,7 @@ test('OP rejects funct7 values RV32I leaves undefined, including M-extension fun
     [ADD, 0x40], // bit 31 set: the word must still be reported unsigned
     [ADD, 0x21],
     [SR, 0x02],
+    [ADD, 0x04], [ADD, 0x08], // funct7 bits 2 and 3 are not allowed either
   ];
   for (const [funct3, funct7] of rows) checkIllegal(op(funct3, funct7), { pc: 0x80000008 });
 });
@@ -317,7 +318,7 @@ test('an illegal OP word leaves a pre-set rd, every other register and pc unchan
 test('OP-IMM shifts reject funct7 values other than 0 (and 0x20 for right shifts)', () => {
   const rows = [ // [funct3, funct7]
     [SLL, 0x20], [SLL, 0x01], [SLL, 0x40],
-    [SR, 0x01], [SR, 0x21], [SR, 0x40], [SR, 0x10],
+    [SR, 0x01], [SR, 0x21], [SR, 0x40], [SR, 0x10], [SR, 0x08],
   ];
   for (const [funct3, funct7] of rows) checkIllegal(shiftImm(funct3, funct7, 1));
 });
