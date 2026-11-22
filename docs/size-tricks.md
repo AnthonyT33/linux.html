@@ -145,7 +145,7 @@ Tried and rejected: template literal with newline separators (+20 B, terser esca
 - `f` gets no arguments; the consumer holds the cpu (-4 B against `f(cpu)`).
 
 ### The terminal in 298 B: one `forEach`, one ternary chain (#36)
-`web/term.js` is 298 B minified (234 gzipped); `web/template.html` is 290 B raw. The model is one function whose state is spare default parameters (`lines, row, col, esc`), so callers must call `term()` with no arguments.
+`web/term.js` is 298 B minified (234 gzipped); `web/template.html` is 289 B raw. The model is one function whose state is spare default parameters (`lines, row, col, esc`), so callers must call `term()` with no arguments.
 - CR, BS and TAB are one subtraction: `col -= byte==13 ? col : byte==8 ? col>0 : byte==9 && col%8-8`. Any other control byte subtracts `false` (0), so "ignore other C0" costs nothing. Beat `(c|7)+1` and `c+8&-8`.
 - `++col` inside the right-hand `slice` does the col+1 step and skips the replaced character in one go.
 - Escape state in one variable: 0 text, 2 just after ESC (then `esc = byte==91`), `true` inside a CSI; a CSI ends at the first byte `> 63`. Saved 3 B over `esc = byte==91 && 2`.
