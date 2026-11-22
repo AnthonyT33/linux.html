@@ -16,3 +16,5 @@ SHA256SUMS   text eol=lf
 *.s          text eol=lf
 tests/disasm-golden.txt text eol=lf
 *.bin binary
+# The page's size is measured in raw bytes, so a CRLF checkout would inflate it.
+*.html text eol=lf
