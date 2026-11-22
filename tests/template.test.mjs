@@ -609,6 +609,7 @@ test('M2 PageDown and PageUp move the window by 256 bytes while held, the base s
   const below = 'q' + D + MAP_DEFAULT + view(0x7fffff00, outRow);
   const quiet = (name, text) => {
     const runs = [...m.runs], timerCount = timers.length;
+    pre.scrollTop = 0;
     nav(keydown, name);
     assert.equal(pre.textContent.trimEnd(), text, name);
     assert.deepStrictEqual(m.runs, runs, `${name} ran something`);
