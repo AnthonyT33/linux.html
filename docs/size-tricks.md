@@ -136,6 +136,14 @@ The syscon (`emulator/syscon.js`, 73 B minified) has no state: `load(){}` return
 - Locals as spare default parameters (as in `rv32i.js`), so the function is one expression. Cost: calling it with a third argument corrupts decoding (`words.map(disasm)` is wrong); callers pass exactly `(word, pc)`.
 Tried and rejected: template literal with newline separators (+20 B, terser escapes them), a separate OP-IMM name list (+30), generated register names, regex or `indexOf` CSR lookup, `m` stored in the CSR strings (+2 to +3). Cut-first if the inspector budget ever needs it: CSR names (about 100 B), which then print as hex. (#30)
 
+### Tracing for 88 B: two loops, one hook, no stop mode
+`cpu.run(n, f)` and the trap hook `cpu.t(cause, pc)` grew `cpu.js` by 88 B minified (653 to 741; 39 B gzipped). (#31)
+- Two loops chosen once per batch: `if (f) while (n-- && !f()) this.step(); else while (n--) this.step();`. The fast loop is the old caller loop moved inside `run`, with no per-instruction test, so the 2% hot-loop rule holds. One loop with `f?.()` would be about 25 B smaller but puts a test in every step.
+- Run-until-trap has no code of its own: the hook sets a flag and the trace callback returns it (0 B). A dedicated mode or a `step()` return value would cost about 20 B and change `step()`.
+- `n--` as the counter: `Infinity - 1` is `Infinity`, so `run(Infinity, f)` runs until stopped for free. Cost: a negative or fractional `n` never ends.
+- The hook is an unset property called with `?.`, so no constructor change; it reads the cause back from the CSR array, so no extra local.
+- `f` gets no arguments; the consumer holds the cpu (-4 B against `f(cpu)`).
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

@@ -61,8 +61,8 @@
 // cpu.t(cause, pc), if set, is called once per trap, after entry is
 // complete (pc = mtvec, p = 3, the CSRs written, the reservation cleared):
 // cause is the int32 mcause (interrupts negative), pc the uint32 mepc. It is
-// never called for a host error. A throw from f or from cpu.t propagates out
-// of step() and run() unchanged. Run until trap: hit = 0, cpu.t = () => hit
+// never called for a host error. A throw from cpu.t propagates out of step()
+// and run(), and a throw from f out of run(), unchanged. Run until trap: hit = 0, cpu.t = () => hit
 // = 1, cpu.run(n, () => hit) stops at mtvec before the handler's first
 // instruction; until interrupt, cpu.t = cause => hit = cause < 0.
 

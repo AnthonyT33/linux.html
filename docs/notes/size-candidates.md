@@ -39,3 +39,10 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 
 ## Declined in #27 (CLINT)
 - Dropping `& 8` on the msip term (-2 B): a stray msip value of 0x100 or more would set MEIP (bit 11), which the CPU takes as an external interrupt.
+
+## Declined in #31 (run and trace hooks)
+- A dedicated until-trap mode (step returns the cause, `run` takes a third argument): +20 B, and it changes `step()`'s return value. The hook-plus-callback recipe does the same at 0 B.
+- `f(word, pc)` with a fetch inside `run`: +40 B plus a guard for a fetch fault at a bad pc. The consumer does `disasm(cpu.bus.go(cpu.pc, 4), cpu.pc)` itself.
+- Reusing the catch's `e` for the hook's cause (-3 B mangled, +1 B gzip): changes `step()` beyond the hook call.
+- One loop with `f?.()` (about -25 B): a test per instruction on the hot path.
+- Known limit: a negative or fractional `n` hangs `run`; callers pass a non-negative integer or Infinity.
