@@ -3,9 +3,10 @@
 //
 // Pipeline:
 // 1. Inline. The shipped emulator modules (memory, cpu, rv32i, clint, uart,
-//    syscon, machine), then web/term.js and web/loop.js, then the template's
-//    own script, then web/unpack.js, become one classic script. Every module
-//    comes after the ones it imports.
+//    syscon, machine), then the inspector's emulator/disasm.js, then
+//    web/term.js and web/loop.js, then the template's own script, then
+//    web/unpack.js, become one classic script. Every module comes after the
+//    ones it imports.
 // 2. Check that it compiles as a classic script, then minify it with terser.
 // 3. Payload: P = DTB then IMAGE, gzipped once by GNU `gzip -9n`, then base64
 //    with the padding dropped. It goes into the unpacker's string after
@@ -72,7 +73,8 @@ const minify = (code, compress = 'passes=3') => {
 const template = read('web/template.html');
 const start = template.indexOf('<script>') + 8, end = template.indexOf('</script>');
 const emulator = ['memory', 'cpu', 'rv32i', 'clint', 'uart', 'syscon', 'machine'].map((n) => inline('emulator/' + n)).join('\n');
-const code = [emulator, inline('web/term'), inline('web/loop'), template.slice(start, end), read('web/unpack.js')].join(';\n');
+const inspector = inline('emulator/disasm');
+const code = [emulator, inspector, inline('web/term'), inline('web/loop'), template.slice(start, end), read('web/unpack.js')].join(';\n');
 new Script(code, { filename: 'linux.html script' });
 
 const image = readFileSync(IMAGE), dtb = readFileSync(DTB);
@@ -92,6 +94,8 @@ const report = {
   // The 12 KiB budget row. Alone, every top-level name would be unused and
   // dropped, so `machine` is retained.
   emulator: minify(emulator, 'passes=3,top_retain=machine').length,
+  // The 16 KiB inspector row, measured the same way: the decoder alone.
+  inspector: minify(inspector, 'passes=3,top_retain=disasm').length,
   html: total - script.length,
   total,
   'cap margin': CAP - total,
