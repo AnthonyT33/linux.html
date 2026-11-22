@@ -485,6 +485,28 @@ test('C5 a pc that no bus region maps shows ???????? for the instruction and doe
   assert.equal(pre.textContent.trimEnd(), 'x' + FAULT_D);
 });
 
+for (const pc of [0x7ffffffc, 0x84000000, 0x90000000, 0xfffffffc]) {
+  test(`C5b pc ${hex(pc)} is outside RAM and shows ???????? without reading the bus, on F8 and on F9`, async () => {
+    const { m, pre, firePending, handler } = await controlPage(fakeMachine((out, n) => { if (n === 1) out(120); }, { pc }));
+    const keydown = handler('keydown');
+    const fault = `\n${hex(pc).slice(2)} ????????\n${ZERO_TAIL}`;
+    assert.doesNotThrow(() => press(keydown, 'F8'));
+    firePending();
+    assert.equal(pre.textContent.trimEnd(), fault);
+
+    assert.doesNotThrow(() => press(keydown, 'F9'));
+    assert.equal(pre.textContent.trimEnd(), 'x' + fault);
+    assert.deepStrictEqual(m.cpu.bus.calls, [], 'the bus was read for a pc outside RAM');
+  });
+}
+
+test('C5c the last full word of RAM, pc 0x83fffffc, is read and shown decoded, not as ????????', async () => {
+  const { m, pre, handler } = await controlPage(fakeMachine(undefined, { pc: 0x83fffffc }));
+  press(handler('keydown'), 'F8');
+  assert.equal(pre.textContent.trimEnd(), '\n' + instrLine('83fffffc 00000013 addi zero,zero,0') + '\n' + ZERO_TAIL);
+  assert.deepStrictEqual(m.cpu.bus.calls, [[0x83fffffc, 4]]);
+});
+
 test('R7 browser shortcuts Ctrl+minus, Ctrl+equals and Ctrl+0 are neither sent to the guest nor cancelled, while a plain key is still prevented once and sent', async () => {
   const { m, handler } = await controlPage(fakeMachine());
   const keydown = handler('keydown');
