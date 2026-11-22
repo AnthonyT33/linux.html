@@ -109,12 +109,20 @@ async function bootedPage() {
 
 // A browser's Window has on<type> only for some events: keydown yes, paste no (oncopy/oncut/onpaste live on Document and
 // HTMLElement), so assigning a bare global onpaste makes a plain variable that no event ever reaches.
-const handlerOf = (ctx, document, listeners, windowHas = new Set(['keydown'])) => (type) =>
-  [windowHas.has(type) ? ctx['on' + type] : undefined, document['on' + type], listeners[type]].find((f) => typeof f === 'function');
+// An on<type> handler that returns exactly false cancels the event, as preventDefault() does; addEventListener ignores the return.
+const handlerOf = (ctx, document, listeners, windowHas = new Set(['keydown'])) => (type) => {
+  const prop = [windowHas.has(type) ? ctx['on' + type] : undefined, document['on' + type]].find((f) => typeof f === 'function');
+  if (!prop) return listeners[type];
+  return function (e) {
+    const r = prop.call(this, e);
+    if (r === false && e && typeof e === 'object') e.defaultPrevented = true;
+    return r;
+  };
+};
 
 const keyEvent = (key, mods = {}) => {
-  const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods, prevented: 0 };
-  e.preventDefault = () => { e.prevented++; };
+  const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods, prevented: 0, defaultPrevented: false };
+  e.preventDefault = () => { e.prevented++; e.defaultPrevented = true; };
   return e;
 };
 
@@ -335,4 +343,21 @@ test('R6 with the real machine one F9 is one instruction, its output is shown at
   keydown(f8());
   assert.equal(M.steps, 2052);
   assert.equal(pre.textContent.length, 1025);
+});
+
+test('R7 browser shortcuts Ctrl+minus, Ctrl+equals and Ctrl+0 are neither sent to the guest nor cancelled, while a plain key is still prevented once and sent', async () => {
+  const { m, handler } = await controlPage(fakeMachine());
+  const keydown = handler('keydown');
+  for (const k of ['-', '=', '0']) {
+    const e = keyEvent(k, { ctrlKey: true });
+    keydown(e);
+    assert.deepStrictEqual(m.rx, [], `Ctrl+${k} reached the guest`);
+    assert.equal(e.prevented, 0, `Ctrl+${k} was prevented by preventDefault`);
+    assert.equal(e.defaultPrevented, false, `Ctrl+${k} was cancelled (preventDefault or a false return)`);
+  }
+  const a = keyEvent('a');
+  keydown(a);
+  assert.deepStrictEqual(m.rx, [97]);
+  assert.equal(a.prevented, 1);
+  assert.equal(a.defaultPrevented, true);
 });
