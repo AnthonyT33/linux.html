@@ -1,0 +1,15 @@
+# Merged over `make tinyconfig` by kernel/build.sh, which then checks that
+# every line below survived `make olddefconfig`. These four lines only make it
+# an RV32, no-MMU, M-mode kernel; the real options (console, printk, flat
+# binaries, initramfs) are chosen in #46.
+#
+# ARCH_RV32I depends on this.
+CONFIG_NONPORTABLE=y
+# The Base ISA choice defaults to RV64I.
+CONFIG_ARCH_RV32I=y
+# Our emulator has no MMU, so the kernel must not need one.
+# CONFIG_MMU is not set
+# tinyconfig turns every prompted bool off, M_MODE too. Without it the kernel
+# runs in S-mode, expects SBI firmware we do not have, and is linked for
+# 0x80200000; with it, PAGE_OFFSET is 0x80000000, where the image is loaded.
+CONFIG_RISCV_M_MODE=y
