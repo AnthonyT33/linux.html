@@ -170,7 +170,7 @@ There is no persistent data, access control or audit trail. Everything is single
     - line 7 is `00000000` or `00000003`.
   - F9 does not throw, and the text after `# ` still has that shape.
   - F8: the text ends with `# ` exactly.
-  - Type `echo ok` and Enter, then pump until the text ends with `ok\n# `.
+  - Type `echo ok` and Enter, then pump until the text ends with `ok\n~ # ` (the shell's prompt shows the working directory).
 
 **Planned tests:** C1, C3, C4 and C5 are new (4). Revised: R1, R2, R5, R6 (C2), K3 and K9 (6). P1 to P7, R3, R4 and R7 stay unchanged and green (R3 and R4 make no text assertions).
 
