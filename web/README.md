@@ -18,7 +18,7 @@ Several functions keep their state or locals in spare default parameters after t
 ## The `boot` contract (#38)
 - The inline script also defines a global `boot(image, dtb)`, and expects `machine` (from `emulator/machine.js`), `loop` and `key` in its scope next to `term`. The packer inlines them; until then the page only renders an empty `<pre>`.
 - `image` and `dtb` are Uint8Arrays. Call `boot` once, after decoding.
-- `boot` builds the machine with an output array `o`, starts `loop(m, o, show, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` and `onpaste` on the window.
+- `boot` builds the machine with an output array `o`, starts `loop(m, o, show, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` on the window and `onpaste` on the document (Window has no `onpaste`: a bare `onpaste=` is a plain variable and never fires).
 - `keydown`: when `key(e)` gives bytes, the default is prevented and they go to `send`; otherwise the event is left alone, so F5, F12, Ctrl+V, the Ctrl zoom keys and the Meta shortcuts keep working. The key is held in a page global `k`, as `t` and `p` are.
 - `paste`: the clipboard's text goes to `send`, which turns CRLF and LF into CR. `getData` is called as a tagged template, so its argument is `['text']`, which the browser turns into the string `text`.
 - Poweroff or restart stops the loop and leaves the last output on screen; there is no reboot.
