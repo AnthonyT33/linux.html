@@ -1,9 +1,9 @@
-// The official riscv-tests rv32ui, rv32um and rv32ua "p" suites against our emulator (issues #20, #23, #24).
+// The official riscv-tests rv32ui, rv32um, rv32ua and rv32mi "p" suites against our emulator (issues #20, #23, #24, #26).
 //
 // Three layers, in file order:
 //   1. Self-tests of the harness (always run): the ELF loader on hand-built ELFs,
-//      and the MRET/trap stub in rvtest-env.mjs on single instruction words.
-//   2. The run loop and the named rv32ui-p, rv32um-p and rv32ua-p tests, which need the ELFs
+//      and the MRET observer in rvtest-env.mjs on single instruction words.
+//   2. The run loop and the named rv32ui-p, rv32um-p, rv32ua-p and rv32mi-p tests, which need the ELFs
 //      that `make riscv-tests` builds into build/riscv-tests (override: RVT_DIR).
 //   3. Mutation checks: break one instruction in the emulator from the outside and
 //      show the harness notices, and only for the instruction that is broken.
@@ -17,11 +17,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
-import { Bus, RAM_BASE, MemoryAccessError } from '../emulator/memory.js';
+import { Cpu } from '../emulator/cpu.js';
+import { Bus, RAM_BASE } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
 import { loadElf } from './elf.mjs';
 import { rvtestEnv, run, passed } from './rvtest-env.mjs';
+import { arm, expectTrap } from './trap-check.mjs';
 
 // --- ELF loader ---------------------------------------------------------------
 
@@ -102,103 +103,39 @@ test('loadElf throws for a segment that starts below RAM or ends past it', () =>
   }
 });
 
-// --- MRET and trap stub -------------------------------------------------------
+// --- MRET observer -------------------------------------------------------------
 
 const PC = RAM_BASE + 0x400;
-const MEPC = 0x341, MCAUSE = 0x342, MTVEC = 0x305;
+const MEPC = 0x341;
 
-function envAt(word) {
+function mretAt(p) {
   const bus = new Bus(4096), cpu = new Cpu(bus);
   rv32i(cpu);
   const state = rvtestEnv(cpu);
   cpu.pc = PC;
-  bus.ram.set([word & 0xff, word >>> 8 & 0xff, word >>> 16 & 0xff, word >>> 24 & 0xff], 0x400);
-  for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
-  return { cpu, state, before: Int32Array.from(cpu.regs), cBefore: Int32Array.from(cpu.c) };
-}
-
-// Every register keeps its preset except those in `changed`; x0 stays zero.
-function assertRegs(cpu, before, changed, label) {
-  for (let n = 0; n < 32; n++) {
-    const want = n in changed ? changed[n] | 0 : n ? before[n] : 0;
-    assert.equal(cpu.regs[n], want, label + ' x' + n);
-  }
-}
-
-test('MRET jumps to mepc, sets the mret flag and changes no register', () => {
-  const { cpu, state, before } = envAt(0x30200073);
+  bus.ram.set([0x73, 0x00, 0x20, 0x30], 0x400); // mret
+  arm(cpu);
   cpu.c[MEPC] = RAM_BASE + 0x800;
-  assert.strictEqual(state.mret, false);
-  cpu.step();
-  assert.strictEqual(cpu.pc, RAM_BASE + 0x800);
-  assert.strictEqual(state.mret, true);
-  assertRegs(cpu, before, {}, 'mret');
-});
+  cpu.p = p;
+  return { cpu, state };
+}
 
-test('ECALL and EBREAK save their own address in mepc, set mcause 8 and 3, and jump to mtvec', () => {
-  for (const [label, word, cause] of [['ecall', 0x00000073, 8], ['ebreak', 0x00100073, 3]]) {
-    const { cpu, state, before } = envAt(word);
-    cpu.c[MTVEC] = RAM_BASE + 0x800;
-    cpu.step();
-    assert.strictEqual(cpu.c[MEPC] >>> 0, PC, label + ' mepc');
-    assert.equal(cpu.c[MCAUSE], cause, label + ' mcause');
-    assert.strictEqual(cpu.pc, RAM_BASE + 0x800, label + ' pc');
-    assertRegs(cpu, before, {}, label);
-    assert.strictEqual(state.mret, false, label + ' must not set mret');
-  }
-});
+test('the harness notes an MRET that completes in M-mode, and not an MRET that traps in U-mode', () => {
+  const m = mretAt(3);
+  assert.strictEqual(m.state.mret, false);
+  m.cpu.step();
+  assert.strictEqual(m.cpu.pc, RAM_BASE + 0x800);
+  assert.strictEqual(m.state.mret, true);
 
-test('a Zicsr word the emulator rejects traps to mtvec with mcause 2, saves its own address in mepc and changes nothing else', () => {
-  const words = [
-    0xc0001073, // unimp
-    0xf142a073, // csrrs x0,mhartid,x5 writes a read-only CSR
-    0x18005073, // csrrwi x0,satp,0
-    0x3b029073, // csrw pmpaddr0,x5
-    0x30205073, // csrrwi x0,medeleg,0
-    0x74445073, // csrrwi x0,mnstatus,0
-  ];
-  for (const word of words) {
-    const { cpu, state, before, cBefore } = envAt(word);
-    const label = '0x' + word.toString(16);
-    cpu.c[MTVEC] = RAM_BASE + 0x800;
-    cBefore[MTVEC] = cpu.c[MTVEC];
-    cBefore[MEPC] = PC;
-    cBefore[MCAUSE] = 2;
-    cpu.step();
-    assert.strictEqual(cpu.pc, RAM_BASE + 0x800, label + ' pc');
-    assertRegs(cpu, before, {}, label);
-    assert.deepEqual(cpu.c, cBefore, label + ' CSR file');
-    assert.strictEqual(state.mret, false, label + ' must not set mret');
-  }
-});
-
-test('SYSTEM words that are not Zicsr, ECALL, EBREAK or MRET stay illegal and change no register, CSR or pc', () => {
-  const words = [
-    0x00004073, // funct3 4 is reserved
-    0x10200073, // sret
-    0x10500073, // wfi
-    0x302000f3, // mret with rd = x1
-    0x000000f3, // ecall with rd = x1
-  ];
-  for (const word of words) {
-    const { cpu, before, cBefore } = envAt(word);
-    const label = '0x' + word.toString(16);
-    assert.throws(() => cpu.step(), (e) => {
-      assert.ok(e instanceof IllegalInstructionError, label + ' error type, got ' + e);
-      assert.strictEqual(e.pc, PC, label + ' error.pc');
-      assert.strictEqual(e.instruction, word, label + ' error.instruction');
-      return true;
-    }, label);
-    assert.deepEqual(cpu.regs, before, label + ' registers');
-    assert.strictEqual(cpu.pc, PC, label + ' pc');
-    assert.deepEqual(cpu.c, cBefore, label + ' CSRs');
-  }
+  const u = mretAt(0);
+  expectTrap(u.cpu, 2, 0, { mstatus: 0 });
+  assert.strictEqual(u.state.mret, false);
 });
 
 // --- Run loop and the rv32ui-p, rv32um-p and rv32ua-p suites ----------------------------
 
 const RVT_DIR = process.env.RVT_DIR ? resolve(process.env.RVT_DIR) : fileURLToPath(new URL('../build/riscv-tests', import.meta.url));
-const SUITES = ['rv32ui', 'rv32um', 'rv32ua'];
+const SUITES = ['rv32ui', 'rv32um', 'rv32ua', 'rv32mi'];
 const makefrag = (suite) => RVT_DIR + '/src/isa/' + suite + '/Makefrag';
 const MISSING = 'riscv-tests build output not found in ' + RVT_DIR + ': run make riscv-tests';
 const elf = (name, suite = 'rv32ui') => readFileSync(RVT_DIR + '/' + suite + '-p-' + name);
@@ -216,8 +153,20 @@ const namesOf = (suite) => existsSync(makefrag(suite))
   ? readFileSync(makefrag(suite), 'utf8').replace(/\\\r?\n/g, ' ').match(new RegExp('^' + suite + '_sc_tests\\s*=(.*)$', 'm'))[1].trim().split(/\s+/)
   : [];
 
-// Suite, then name, to reason. Empty: every test is expected to pass.
-const EXCLUDED = { rv32ui: {}, rv32um: {}, rv32ua: {} };
+// Suite, then name, to reason. A reason names what the hart lacks and must be one of S-mode, counters,
+// PMP, triggers or misaligned traps (docs/specs/0025-traps.md); a test that fails for any other reason is a defect.
+// Empty: every test is expected to pass.
+const EXCLUDED = {
+  rv32ui: {}, rv32um: {}, rv32ua: {},
+  rv32mi: {
+    csr: 'counters: writes mcounteren and reads cycle, which no hart here has',
+    zicntr: 'counters: reads cycle, instret and their high halves',
+    instret_overflow: 'counters: writes minstret and mcountinhibit',
+    pmpaddr: 'PMP: writes pmpcfg0 and pmpaddr0',
+    ma_fetch: 'misaligned traps: a jump to a 2-aligned address runs, as it must once C exists',
+    breakpoint: 'triggers: writes tselect, tdata1 and tdata2',
+  },
+};
 
 needsBuild('rv32ui-p-simple runs to a pass: entry at the link address, tohost on a 4 KiB boundary above it', () => {
   const r = run(elf('simple'));
@@ -277,9 +226,13 @@ needsBuild('a BLT that is never taken lets CHECK_XLEN fake a pass before MRET, a
 // csrw mtvec does nothing, so the start-up code's first guarded write traps to mtvec 0.
 const csrwMtvecIsNop = wrap(0x73, (real, c, w) => { if (w >>> 20 !== 0x305 || (w >> 12 & 7) !== 1) real(c, w); });
 
-needsBuild('a csrw mtvec that does nothing makes the start-up code trap to address 0 and run(rv32ui-p-simple) throw', () => {
+needsBuild('a csrw mtvec that does nothing makes the start-up code trap to address 0 and run(rv32ui-p-simple) hit the step limit on a fetch fault there', () => {
   assert.ok(passed(run(elf('simple'))), 'the unbroken run passes');
-  assert.throws(() => run(elf('simple'), csrwMtvecIsNop), MemoryAccessError); // the fetch at mtvec 0
+  let hart;
+  assert.throws(() => run(elf('simple'), (cpu, state) => { hart = cpu; csrwMtvecIsNop(cpu, state); }), /step limit 100000 reached/);
+  assert.equal(hart.c[0x342], 1, 'mcause: fetch access fault');
+  assert.equal(hart.c[0x341], 0, 'mepc');
+  assert.equal(hart.c[0x343], 0, 'mtval');
 });
 
 // DIV by zero writes 0 instead of -1, so rv32um-p-div fails at its x/0 cases.
