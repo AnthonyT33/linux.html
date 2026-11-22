@@ -148,7 +148,7 @@ test('CSR instructions read-modify-write: old value to rd, new value by funct3, 
   }
 });
 
-test('an unset CSR reads as 0, and csrrs with rs1 = x0 does not create it', () => {
+test('an unset CSR reads as 0 (csrrs with rs1 = x0 reads it)', () => {
   const { cpu, state, before } = envAt(csrOp(2, 6, 0, 0x7c0));
   cpu.step();
   assertRegs(cpu, before, { 6: 0 }, 'csrrs x6,0x7c0,x0');

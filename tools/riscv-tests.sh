@@ -37,7 +37,7 @@ awk '{print $2}' "$SUMS" | while read -r p; do
 done
 
 # Verify always, even for cached files. Delete any that fail, and say which.
-if ! out="$(cd "$SRC" && sha256sum -c "$SUMS" 2>&1)"; then
+if ! out="$(cd "$SRC" && sha256sum -c --strict "$SUMS" 2>&1)"; then
   echo "$out" | grep -v ': OK$' >&2
   echo "$out" | sed -n 's/: FAILED.*$//p' | while read -r f; do rm -f "$SRC/$f"; echo "removed $f" >&2; done
   echo "riscv-tests.sh: checksum mismatch (failed files removed)" >&2
