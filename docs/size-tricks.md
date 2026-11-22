@@ -54,6 +54,18 @@ Two `throw new IllegalInstructionError(cpu.pc, word)` sites were cheaper inline;
 ### `.map` over `for..of` for the registration list
 `[0x63, 0x67, 0x6f].map(...)` saved 4 bytes over a `for..of` loop, and an explicit list leaves unregistered opcodes (like 0x6B) unregistered. (#18)
 
+### One mask for "exactly these two words"
+ECALL (0x00000073) and EBREAK (0x00100073) differ only in word bit 20. `word >> 7 & -8193` is nonzero for any other bit set except 20, so one test accepts both and rejects everything else (including bit 31, which `>>` sign-extends into the mask). The whole SYSTEM handler is about 52 bytes minified. (#19)
+
+### Pick the function, then call it once
+`(bad ? illegal : cpu.ecall || illegal)(cpu, word)`: the optional host hook has the same signature as the error helper, so "no hook installed" falls through to `illegal` with no extra branch or `typeof` check (about 3 bytes). (#19)
+
+### Two legal values in one test
+`word >> 13 & 3` is zero only for FENCE (`funct3` 0) and FENCE.I (1), so a no-op handler is just its legality check: 37 bytes including registration. (#19)
+
+### Measure compressed size too
+Joining two handlers saved 2 bytes minified but cost 6 bytes gzipped, because the repeated `register(...)` text compresses well. The final container format decides which measure wins. (#19)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
