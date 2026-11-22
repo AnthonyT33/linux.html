@@ -30,7 +30,7 @@ endif
 OUTPUTS := build linux.html
 
 # Not files: without this, a file named `test` or `clean` would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot riscv-tests
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot riscv-tests node-boot
 
 all: ## Build linux.html (not yet implemented)
 	@echo "make: building linux.html is not yet implemented (real build rules arrive in later milestones)" >&2; exit 1
@@ -52,6 +52,10 @@ qemu-boot: ## Boot that image in QEMU, log in, check the kernel version (needs q
 
 ref-boot: ## Build mini-rv32ima, boot its prebuilt Linux image to a shell, log the result
 	@$(RUN) tools/ref-boot.sh
+
+# Interactive (-it): a human target, not for CI. For flags, run tools/node-boot.sh --trace=... in make shell.
+node-boot: ## Fetch the reference Image and boot it on our emulator (emulator/node-runner.js)
+	@$(RUN_IT) tools/node-boot.sh
 
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
