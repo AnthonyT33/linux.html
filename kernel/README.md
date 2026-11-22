@@ -1,6 +1,6 @@
 # kernel/
 
-Everything needed to rebuild our kernel from the pinned mainline release. Kernel source is never committed: it is downloaded and verified on every build.
+Everything needed to rebuild our kernel from the pinned mainline release. Kernel source is never committed: the tarball is downloaded once into the cache and re-verified on every build.
 
 - `VERSION`: the pinned release (version, URL, SHA-256).
 - `fetch.sh`: downloads the tarball into the git-ignored `.cache/` and refuses a wrong checksum.
@@ -61,8 +61,11 @@ The stamped tree is trusted as it is, like any kbuild `O=` cache. Only the tarba
 `olddefconfig` silently drops an option whose dependencies are unmet, so after it `build.sh` checks every fragment line against the final `.config` and stops before `make Image` with `build.sh: config.fragment: <line> not in final .config`:
 
 - `CONFIG_X=v` must appear as that whole line;
-- `# CONFIG_X is not set` holds if no line starts with `CONFIG_X=`;
-- other comment lines and blank lines are ignored.
+- `# CONFIG_X is not set`, exactly, holds if no line starts with `CONFIG_X=`;
+- blank lines, a lone `#` and `# ` comments are ignored, but a comment must not start with `# CONFIG_` unless it is the exact not-set form;
+- any other line (an indented option, `FOO=y`, `#CONFIG_X is not set`, a not-set line with a trailing space) stops the run with `build.sh: config.fragment: <line> is not a CONFIG_ line`, because `merge_config.sh` would ignore it and the typo would never be checked.
+
+The last line is checked even without a trailing newline. A CRLF fragment means the same as its LF form: one trailing CR is stripped from each line before the check, CRs are stripped from the final `.config`, and messages never include a CR.
 
 ## Tests
 
