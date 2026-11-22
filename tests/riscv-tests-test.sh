@@ -27,10 +27,10 @@ if [ -s "$MANIFEST" ] && ! grep -Evq '^[0-9a-f]{64}  [^ ]+$' "$MANIFEST"; then o
 else bad "SHA256SUMS: every line is '<sha256>  <path>'"; fi
 
 missing=
-for p in isa/rv32ui/Makefrag isa/rv32um/Makefrag isa/rv32ua/Makefrag isa/macros/scalar/test_macros.h env/p/riscv_test.h env/p/link.ld env/encoding.h; do
+for p in isa/rv32ui/Makefrag isa/rv32um/Makefrag isa/rv32ua/Makefrag isa/rv32mi/Makefrag isa/macros/scalar/test_macros.h env/p/riscv_test.h env/p/link.ld env/encoding.h; do
   grep -Eq "^[0-9a-f]{64}  $p\$" "$MANIFEST" 2>/dev/null || missing="$missing $p"
 done
-[ -z "$missing" ] && ok "SHA256SUMS: lists the rv32ui, rv32um and rv32ua Makefrags, test_macros.h, riscv_test.h, link.ld and encoding.h" || bad "SHA256SUMS: lists the required files (missing:$missing)"
+[ -z "$missing" ] && ok "SHA256SUMS: lists the rv32ui, rv32um, rv32ua and rv32mi Makefrags, test_macros.h, riscv_test.h, link.ld and encoding.h" || bad "SHA256SUMS: lists the required files (missing:$missing)"
 
 # Each rv32ui test only redefines RVTEST_RV64U and includes its rv64ui twin.
 twins=0; unpaired=
@@ -40,6 +40,16 @@ for p in $(awk '{print $2}' "$MANIFEST" 2>/dev/null | grep '^isa/rv32ui/.*\.S$')
 done
 [ "$twins" -gt 0 ] && [ -z "$unpaired" ] && ok "SHA256SUMS: every rv32ui source has its rv64ui twin" || bad "SHA256SUMS: every rv32ui source has its rv64ui twin ($twins found, unpaired:$unpaired)"
 
+# Each rv32mi test includes its twin from rv64mi, or from rv64si for the four S-mode tests that
+# upstream also runs from M-mode; shamt.S is the one rv32mi source that stands alone.
+mi=0; unpaired=
+for p in $(awk '{print $2}' "$MANIFEST" 2>/dev/null | grep '^isa/rv32mi/.*\.S$'); do
+  mi=$((mi + 1)); b="${p#isa/rv32mi/}"
+  [ "$b" = shamt.S ] && continue
+  grep -Eq "^[0-9a-f]{64}  isa/rv64(mi|si)/$b\$" "$MANIFEST" || unpaired="$unpaired $p"
+done
+[ "$mi" -gt 0 ] && [ -z "$unpaired" ] && ok "SHA256SUMS: every rv32mi source has its rv64mi or rv64si twin" || bad "SHA256SUMS: every rv32mi source has its rv64mi or rv64si twin ($mi found, unpaired:$unpaired)"
+
 # --- stubs and a stand-in cache --------------------------------------------------
 mkdir "$T/bin"
 printf '#!/bin/sh\necho "$@" >> "$WGET_LOG"\n' > "$T/bin/wget"
@@ -48,7 +58,7 @@ chmod +x "$T/bin/wget" "$T/bin/riscv32-buildroot-linux-uclibc-gcc"
 WGET_LOG="$T/wget.log"; CC_LOG="$T/cc.log"; export WGET_LOG CC_LOG
 
 # mkcache: one stand-in file per manifest path under $T/rvt/src, and $T/sums listing their real hashes.
-# The stand-in Makefrags list two rv32ui tests, one rv32um test and one rv32ua test in upstream's layout, so a full run has four builds to do.
+# The stand-in Makefrags list two rv32ui tests, one rv32um test, one rv32ua test and one rv32mi test in upstream's layout, so a full run has five builds to do.
 mkcache() {
   rm -rf "$T/rvt" "$T/sums" "$WGET_LOG" "$CC_LOG"; mkdir -p "$T/rvt/src"; : > "$T/sums"
   for p in $(awk '{print $2}' "$MANIFEST" 2>/dev/null); do
@@ -57,6 +67,7 @@ mkcache() {
     [ "$p" = isa/rv32ui/Makefrag ] && printf 'rv32ui_sc_tests = \\\n\tadd addi\n' > "$T/rvt/src/$p"
     [ "$p" = isa/rv32um/Makefrag ] && printf 'rv32um_sc_tests = \\\n\tmul\n' > "$T/rvt/src/$p"
     [ "$p" = isa/rv32ua/Makefrag ] && printf 'rv32ua_sc_tests = \\\n\tamoadd_w\n' > "$T/rvt/src/$p"
+    [ "$p" = isa/rv32mi/Makefrag ] && printf 'rv32mi_sc_tests = \\\n\tillegal\n' > "$T/rvt/src/$p"
     echo "$(sha256sum "$T/rvt/src/$p" | cut -d' ' -f1)  $p" >> "$T/sums"
   done
 }
@@ -83,7 +94,7 @@ RVT_FETCH_ONLY=1 rvt > "$T/out" 2>&1; rc=$?
 
 mkcache
 rvt > "$T/out" 2>&1; rc=$?
-[ "$rc" -eq 0 ] && grep -q 'rv32ui/add.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32ui-p-addi' "$CC_LOG" 2>/dev/null && grep -q 'rv32um/mul.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32um-p-mul' "$CC_LOG" 2>/dev/null && grep -q 'rv32ua/amoadd_w.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32ua-p-amoadd_w' "$CC_LOG" 2>/dev/null && ok "build: a verified cache builds every name in the rv32ui, rv32um and rv32ua Makefrags with the compiler" || bad "build: a verified cache builds every name in the rv32ui, rv32um and rv32ua Makefrags with the compiler (rc $rc)"
+[ "$rc" -eq 0 ] && grep -q 'rv32ui/add.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32ui-p-addi' "$CC_LOG" 2>/dev/null && grep -q 'rv32um/mul.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32um-p-mul' "$CC_LOG" 2>/dev/null && grep -q 'rv32ua/amoadd_w.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32ua-p-amoadd_w' "$CC_LOG" 2>/dev/null && grep -q 'rv32mi/illegal.S' "$CC_LOG" 2>/dev/null && grep -q 'rv32mi-p-illegal' "$CC_LOG" 2>/dev/null && ok "build: a verified cache builds every name in the rv32ui, rv32um, rv32ua and rv32mi Makefrags with the compiler" || bad "build: a verified cache builds every name in the rv32ui, rv32um, rv32ua and rv32mi Makefrags with the compiler (rc $rc)"
 
 mkcache
 echo tampered >> "$T/rvt/src/isa/macros/scalar/test_macros.h"
