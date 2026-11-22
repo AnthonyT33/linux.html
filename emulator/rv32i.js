@@ -3,8 +3,9 @@
 // conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F), and the
 // system instructions: FENCE and FENCE.I (MISC-MEM 0x0F), ECALL and EBREAK
 // (SYSTEM 0x73). Plus the M extension: MUL, MULH, MULHSU, MULHU, DIV, DIVU,
-// REM and REMU, which are OP words with funct7 0x01, and the A extension's
-// word ops: LR.W, SC.W and the nine AMOs (AMO 0x2F).
+// REM and REMU, which are OP words with funct7 0x01, the A extension's
+// word ops: LR.W, SC.W and the nine AMOs (AMO 0x2F), and Zicsr: CSRRW, CSRRS,
+// CSRRC and their immediate forms CSRRWI, CSRRSI, CSRRCI (SYSTEM 0x73).
 //
 // Every instruction is one 32-bit word; the low 7 bits (the opcode) pick the
 // handler in cpu.js. The rest of the word is laid out by format:
@@ -105,10 +106,61 @@
 // is 0 or 1) tells the two apart. If it returns, step() moves pc past the
 // instruction as usual, or to `target` if the hook set pc = target - 4. If it
 // throws, the error leaves step() unchanged and pc stays on the instruction.
-// With no hook, both are illegal. Only those two exact SYSTEM words are
-// legal: CSR instructions, MRET, SRET, WFI, SFENCE.VMA and any stray bit are
-// rejected before the hook runs. See the SYSTEM handler for the Milestone 3
-// seam.
+// With no hook, both are illegal. Of the SYSTEM words with funct3 0 or 4,
+// only those two are legal: MRET, SRET, WFI, SFENCE.VMA, funct3 4 (reserved)
+// and any stray bit are rejected before the hook runs. See the SYSTEM
+// handler for the Milestone 3 seam.
+//
+// CSRs (control and status registers) are 32-bit machine registers outside
+// the 32 general ones, named by a 12-bit number in word bits 31:20. A Zicsr
+// instruction reads the old value into rd and writes a new one: CSRRW
+// writes src, CSRRS old | src, CSRRC old & ~src. src is register rs1, or for
+// the I forms (funct3 bit 2) the 5-bit rs1 field itself, zero-extended. src
+// and old are read before anything is written, so rd == rs1 works.
+//
+// The CSR file is cpu.c, an Int32Array(4096) indexed by CSR number, one per
+// Cpu, created by rv32i(cpu), so cpu.js does not change. A typed array needs
+// no name-to-slot mapping, and the short name matters because property names
+// survive minification. Host code (the riscv-tests stub now; trap entry and
+// devices in Milestone 3) writes cpu.c directly, without masks; only CSR
+// instructions apply them. The implemented CSRs, machine mode only:
+//
+//   mstatus  0x300  mask 0x1888 (MIE bit 3, MPIE 7, MPP 12:11; no effect yet)
+//   misa     0x301  mask 0, reads 0x40001101: MXL 1 (RV32) in bits 31:30,
+//                   and the extension letters A (bit 0), I (8) and M (12)
+//   mie      0x304  mask 0x888 (MSIE, MTIE, MEIE)
+//   mtvec    0x305  mask 0xFFFFFFFC: direct mode only, so the mode bits read 0
+//   mscratch 0x340, mcause 0x342, mtval 0x343  mask 0xFFFFFFFF
+//   mepc     0x341  mask 0xFFFFFFFC (instructions are 4-aligned until the C
+//                   extension, which makes it 0xFFFFFFFE)
+//   mip      0x344  mask 0: only devices set its bits
+//   mvendorid, marchid, mimpid, mhartid  0xF11 to 0xF14, read-only, all 0
+//
+// Any other number is illegal, reads included. There is no S-mode (the
+// kernel runs in M-mode with no MMU), so satp, medeleg, mideleg and the S
+// CSRs are absent, as the privileged spec requires without S. There are no
+// counters (cycle, time, instret, mcycle, minstret): M-mode Linux reads time
+// from the CLINT's memory-mapped mtime, and a counter is a live count, not
+// storage, so it costs code; a later slice adds one if the boot needs it.
+//
+// The stored value is old & ~mask | new & mask: the bits the mask allows
+// take the new value and every other bit keeps its own, so a device's mip
+// bit or an unwritable mstatus bit survives a guest write. That one
+// expression is the WARL ("write any, read legal") rule for every CSR.
+//
+// CSRRS and CSRRC (and their I forms) with an rs1 *field* of 0 do not write,
+// even when another register or immediate holds 0; CSRRW(I) always writes.
+// That is how `csrr` reads a read-only CSR, those whose number has bits
+// 11:10 = 3, without a fault, and a write to one is illegal. Every legal
+// step still stores, because a no-write form computes old | 0 or old & ~0,
+// which is old itself: the rule only decides legality. The legality test
+// comes first, so an illegal word changes no register, CSR or pc.
+//
+// Milestone 3 seam (#26): trap entry writes mepc, mcause, mtval and mstatus
+// in cpu.c and jumps to mtvec (whose mask already keeps it aligned); MRET
+// reads mepc; devices set mip bits; `illegal` becomes a trap; and the check
+// "CSR bits 9:8 above the current privilege mode is illegal" joins the
+// legality test.
 //
 // Atomics: an AMO word is R-type with funct3 2 (a 32-bit word), and
 // funct5 (bits 31:27) picks the op:
@@ -153,7 +205,11 @@ import { IllegalInstructionError } from './cpu.js';
 // Shared by every handler that rejects reserved encodings: a call in a `&&`
 // chain is shorter than an `if` with its own throw at each site. It also has
 // the handler signature, so it doubles as the "no ecall hook" default.
-const illegal = (cpu, word) => { throw new IllegalInstructionError(cpu.pc, word); };
+const illegal = (cpu, word) => { throw new IllegalInstructionError(cpu.pc, word); },
+  // The write mask of each writable CSR (see the header); a key's presence
+  // means implemented. The read-only ones are a range test in the handler,
+  // shorter than four more keys.
+  csrMasks = { 0x300: 0x1888, 0x301: 0, 0x304: 0x888, 0x305: -4, 0x340: -1, 0x341: -4, 0x342: -1, 0x343: -1, 0x344: 0 };
 
 // The M helpers (see the header): the high word of a product, an op with
 // both operands read unsigned, and the division pair with their x / 0 results.
@@ -306,17 +362,36 @@ export const rv32i = cpu => {
       ? (r = alu[0x33227640 >> funct5 & 15](m = bus.go(a, 4) | 0, b),
         funct5 & 2 ? cpu.r = a : bus.go(a, 4, funct5 & 1 ? b : funct5 > 15 ? r ^ funct5 >> 2 & 1 ? m : b : r), m)
       : cpu.r = cpu.r !== a || bus.go(a, 4, b));
-  // SYSTEM: once the opcode is 0x73, `word >> 7 & -8193` is zero only for
-  // ECALL and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
-  // masked out; `>>` makes a word with bit 31 set negative, never zero. Then
-  // one call site serves all three cases: the illegal word, the hook, and
-  // `illegal` again as the "no host" default. cpu.ecall is read here, at run
-  // time, so a host can install, swap or remove it between steps.
-  //
-  // Milestone 3 seam: that fallback slot is where ECALL/EBREAK trap entry
-  // (cause 8 from U-mode, 11 from M-mode, and 3) goes, and `illegal` becomes
-  // an illegal-instruction trap (cause 2) for every handler at once; step()'s
-  // own unregistered-opcode throw must become one too. CSR instructions, MRET and WFI then
-  // join the legal set here, or a replacement 0x73 handler is registered.
-  cpu.register(0x73, (cpu, word) => (word >> 7 & -8193 ? illegal : cpu.ecall || illegal)(cpu, word));
+  // The CSR file (see the header): every entry resets to 0 except misa.
+  (cpu.c = new Int32Array(4096))[0x301] = 0x40001101;
+  // SYSTEM. funct3 1 to 3 and 5 to 7 (bits 1:0 nonzero) are Zicsr; funct3 is
+  // left unmasked, since only its low bits are tested. The locals are spare
+  // parameters, as in the AMO handler, so src and old are read before the
+  // stores. n is the CSR number and s the rs1 field.
+  cpu.register(0x73, (cpu, word, regs = cpu.regs, n = word >>> 20, s = word >> 15 & 31, funct3 = word >> 12,
+    old = cpu.c[n], src = funct3 & 4 ? s : regs[s]) =>
+    // rd is 0 in the two legal funct3 0 words, so the store is harmless there.
+    regs[word >> 7 & 31] = funct3 & 3
+      // Illegal: a number neither in the table nor in 0xF11 to 0xF14, or a
+      // write to a read-only number (bits 11:10 = 3, so above 3071). A write
+      // is a nonzero rs1 field or CSRRW(I), whose funct3 bit 1 is clear.
+      ? !(n in csrMasks) && n - 0xf11 >>> 0 > 3 || n > 3071 && s | ~funct3 & 2
+        ? illegal(cpu, word)
+        // A read-only CSR has no mask: ~undefined is -1 and `& undefined` 0,
+        // so its no-write form stores old unchanged.
+        : (cpu.c[n] = old & ~csrMasks[n] | (funct3 & 2 ? funct3 & 1 ? old & ~src : old | src : src) & csrMasks[n], old)
+      // Once the opcode is 0x73, `word >> 7 & -8193` is zero only for ECALL
+      // and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
+      // masked out; `>>` makes a word with bit 31 set negative, never zero.
+      // Then one call site serves all three cases: the illegal word, the
+      // hook, and `illegal` again as the "no host" default. cpu.ecall is read
+      // here, at run time, so a host can install, swap or remove it between
+      // steps.
+      : (word >> 7 & -8193 ? illegal : cpu.ecall || illegal)(cpu, word));
+  // Milestone 3 seam: the ecall fallback slot is where ECALL/EBREAK trap
+  // entry (cause 8 from U-mode, 11 from M-mode, and 3) goes, and `illegal`
+  // becomes an illegal-instruction trap (cause 2) for every handler at once;
+  // step()'s own unregistered-opcode throw must become one too. MRET and WFI
+  // then join the legal set here, and the privilege check the CSR legality
+  // test (see the header).
 };
