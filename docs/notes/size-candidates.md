@@ -32,3 +32,7 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 
 ## Declined in #25 (CSRs)
 - Read-only as "implemented but not in the mask table" instead of CSR bits 11:10 (-8 B): breaks as soon as a read-only CSR (mconfigptr, the counters) becomes a table entry, since writes to it would be ignored instead of illegal.
+
+## Noted in #26 (traps)
+- The CPU fetch now calls `bus.go` directly, so the six Bus wrappers `load8` to `store32` are used only by tests (about 173 B mangled in memory.js, more than #26 added). Removing them means migrating the tests to `go`. Do it as a small slice when sizing the final build.
+- Known limit: a store or AMO-write fault at an address equal to pc would be reported as a fetch fault (cause 1). Not reachable until a device rejects stores at its own code address.

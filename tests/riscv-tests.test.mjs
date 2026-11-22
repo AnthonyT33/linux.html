@@ -154,7 +154,7 @@ const namesOf = (suite) => existsSync(makefrag(suite))
   : [];
 
 // Suite, then name, to reason. A reason names what the hart lacks and must be one of S-mode, counters,
-// PMP, triggers or misaligned traps (docs/specs/0025-traps.md); a test that fails for any other reason is a defect.
+// PMP, triggers or misaligned traps; a test that fails for any other reason is a defect.
 // Empty: every test is expected to pass.
 const EXCLUDED = {
   rv32ui: {}, rv32um: {}, rv32ua: {},

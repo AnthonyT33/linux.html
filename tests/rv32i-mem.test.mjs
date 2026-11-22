@@ -21,8 +21,8 @@
 //
 // Memory is little-endian: the lowest address holds the least significant byte.
 // Misaligned accesses (a word at an address that is not a multiple of 4) are
-// allowed and behave exactly like aligned ones; Milestone 3 (traps) may revisit
-// that. An address is rs1 + offset wrapped to 32 bits, so 0x7FFFFFFF + 0x101 is
+// allowed and behave exactly like aligned ones; they never trap (see rv32i.js).
+// An address is rs1 + offset wrapped to 32 bits, so 0x7FFFFFFF + 0x101 is
 // 0x80000100, not a negative or a 33-bit number.
 //
 // Every case builds a real Bus and Cpu, writes the instruction into RAM, steps,

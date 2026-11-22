@@ -105,6 +105,18 @@ Handlers take trailing default parameters instead of `const` locals: `(cpu, word
 ### Read-only from the CSR number, "no write" from the field
 Bits 11:10 of a CSR number are 3 for the read-only ones, so `n > 3071` replaces a per-CSR flag. Whether an instruction writes is decided from the rs1 *field* (and CSRRW), not the register value, so `csrr` needs no special case. Total for Zicsr and the CSR file: 276 B minified. (#25)
 
+### A trap is a thrown number, caught once
+Handlers already throw before writing, so a trap needs no return codes: `illegal` throws the cause number, ECALL throws `8 + p`, and one `catch` in `step()` is the only trap-entry code. Bus faults arrive as `MemoryAccessError` and are recognised by `e.kind` (no import, about 35 B less than `instanceof`). An unregistered opcode is `throw 2`. Anything else rethrows, so host bugs are never hidden as guest traps. (`emulator/cpu.js`, #26)
+
+### One mtval write for every cause
+`mtval = e.address`: for a thrown number the property is `undefined`, which an `Int32Array` store turns into 0, so illegal instructions, ECALL and EBREAK need no case. A fetch fault is the memory fault whose address equals pc. (#26)
+
+### Interrupts through the same door
+The interrupt check is a `throw` of the cause at the start of `step()`, so it reuses trap entry (about 70 B instead of a second routine). "No reservation" after a trap is `cpu.r = c`, any non-number, shorter than a dedicated sentinel. (#26)
+
+### MRET reuses the jump rule, MPP by XOR
+MRET sets `pc = mepc - 4` like every jump. MPP only holds 0 or 3, so a CSR write to mstatus is fixed by XOR-ing bit 11 with `(v >> 1 ^ v) & 2048` inside the store expression, 4 B less than a separate step. Total for traps, interrupts and U-mode: 126 B minified. (#26)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

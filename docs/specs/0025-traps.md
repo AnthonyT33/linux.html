@@ -212,7 +212,7 @@ Every other word is illegal.
     - ma_fetch: misaligned-fetch traps, moot after C;
     - breakpoint: the trigger CSRs.
   - **Rule.** An EXCLUDED reason must be one of S-mode, counters, PMP, triggers or misaligned traps. A test that fails for any other reason is a defect fixed in this slice. An expected exclusion that passes moves to the pass set. The final lists go in `tests/README.md`.
-- **AC-G (orchestrator gate).** As in 0024: `make test` from a clean `build/` gives fail 0 and skip 0, and the implementer reports the measured mangled size.
+- **AC-G (orchestrator gate).** As in 0024: `make test` from a clean `build/` gives fail 0 and skipped = the 6 EXCLUDED entries (a skip with its reason is the agreed form, spec 0020), and the implementer reports the measured mangled size.
 - **AC-Doc (reviewer).** The `cpu.js` and `rv32i.js` headers cover:
   - the trap signal (OQ1) and the cause table;
   - the entry and MRET effects;
