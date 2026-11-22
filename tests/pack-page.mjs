@@ -40,7 +40,7 @@ export function pack(root, image, dtb, out) {
     { encoding: 'utf8', cwd: tmpdir(), maxBuffer: 64 << 20, timeout: 300000 });
 }
 
-export const LABELS = ['image', 'dtb', 'gzip', 'base64', 'code', 'emulator', 'html', 'total', 'cap margin', '1e6 margin'];
+export const LABELS = ['image', 'dtb', 'gzip', 'base64', 'code', 'emulator', 'inspector', 'html', 'total', 'cap margin', '1e6 margin'];
 
 // The report lines of stdout, as [label, number] pairs in the order printed.
 export function reportRows(stdout) {
@@ -54,7 +54,9 @@ export function reportRows(stdout) {
 
 const stubDocument = () => {
   const pre = {
-    textContent: '',
+    _text: '',
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = v == null ? '' : String(v); },
     _top: 0,
     get scrollTop() { return this._top; },
     set scrollTop(v) { this._top = Math.min(v, this.scrollHeight); },

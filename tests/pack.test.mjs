@@ -163,8 +163,11 @@ needsTerser('K3 the report has every row once in order, adds up to the file size
   assert.equal(r['cap margin'], 1048576 - r.total);
   assert.equal(r['1e6 margin'], 1000000 - r.total);
   assert.ok(r.emulator > 0 && r.emulator < r.code, `emulator ${r.emulator}, code ${r.code}`);
+  assert.ok(r.inspector > 0 && r.emulator + r.inspector < r.code, `emulator ${r.emulator}, inspector ${r.inspector}, code ${r.code}`);
   assert.ok(r.emulator <= 12288, `emulator is ${r.emulator} B, budget 12,288`);
-  assert.ok(r.html + r.code - r.emulator <= 10240, `page and unpacker are ${r.html + r.code - r.emulator} B, budget 10,240`);
+  assert.ok(r.inspector <= 16384, `inspector is ${r.inspector} B, budget 16,384`);
+  const page = r.html + r.code - r.emulator - r.inspector;
+  assert.ok(page <= 10240, `page and unpacker are ${page} B, budget 10,240`);
 });
 
 needsTerser('K4 the output is printable ASCII and LF only, has one script that ends the file, and keeps the template before it', () => {
