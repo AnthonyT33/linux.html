@@ -60,3 +60,12 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - Making `s` a global and setting the handlers outside `boot` (-2 B): a keydown before `boot` would throw a ReferenceError.
 - Moving the 20 ms slice into the default (`t = now() + 20`): 0 B net.
 - Known limits: on non-Latin layouts Ctrl+V and Ctrl+C map to the wrong control codes (`e.key` is not ASCII; `e.code` would fix it for about 15 B); Ctrl+Space, Ctrl+/ and Ctrl+? go to the browser; a hidden tab pauses the guest (the browser throttles timers; guest time is step-driven, so nothing jumps on return).
+
+## Declined in #38 (packer)
+- `DecompressionStream('deflate-raw')` with the gzip header and trailer stripped: +7 B code, -24 B base64, net -17 B (Chrome 103, Firefox 113, Safari 16.4). Needs K2 relaxed first.
+- Raw ESC/DEL bytes instead of escapes (-18 B) and `Uint8Array.fromBase64` (-20 B): wait for #43's browser matrix and a Node that has it.
+- The emulator code inside the gzip payload, run with `Function` (about -2.2 KB in the file for about 30 B of glue): a Milestone 7 candidate.
+- zopfli instead of `gzip -9n` (3 to 8% smaller again, same decoder; about 60 to 125 KB): only if stage 2 slips.
+- terser `unsafe_arrows` (-4 B, turns `machine` into an arrow): better done in the source as `export const machine = (...) =>`.
+- Image first and `boot(t, t.slice(-1536))` (about -13 B): breaks K1's byte-identical image argument.
+- Known limits: a corrupt payload leaves a blank page and a console error; no loading text; browser floor is set by `Response.bytes()` (Chrome 132+, Firefox 128+, Safari 18+).

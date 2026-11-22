@@ -35,7 +35,7 @@ Each item is a default that was applied; the owner may object to any of them.
    - Remove every `import { a, b } from './x.js';` line (single-line named imports; `as` is not accepted and must fail the build, K6). Drop `export` from `export const|let|function|class`.
    - Order: every module comes after the modules it imports. Then `term.js` and `loop.js`, then the template's script text, then `unpack.js`.
    - Any other import or export form must make the build fail: a leftover `export` is a SyntaxError in a classic script.
-   - The combined code must compile as a classic script before it is written, so that duplicate top-level names fail the build. The current shipped top-level names (verified by grep) have no duplicates and none is a page global: RAM_BASE, DEFAULT_RAM_SIZE, hex, MemoryAccessError, mask, Bus, Cpu, illegal, csrMasks, high, unsigned, div, rem, alu, arith, upper, memory, jump, rv32i, clint, uart, syscon, STOP, machine, term, loop, keys, key.
+   - The combined code must compile as a classic script before it is written, so that a duplicate top-level `const`, `let` or `class` name fails the build (two same-named `function` declarations are NOT caught; only `machine` is a function today). The current shipped top-level names (verified by grep) have no duplicates and none is a page global: RAM_BASE, DEFAULT_RAM_SIZE, hex, MemoryAccessError, mask, Bus, Cpu, illegal, csrMasks, high, unsigned, div, rem, alu, arith, upper, memory, jump, rv32i, clint, uart, syscon, STOP, machine, term, loop, keys, key.
    - **Reserved page globals.** The template assigns `t`, `p`, `show` and `boot` as implicit globals at load. A top-level declaration of one of these names in a module would throw at load, which K1 catches.
    - The template's `k` is assigned only on the first keydown, so a clash there would surface only when a key is typed. It becomes a handler default parameter instead (+1 B; this is the review note from #37). It is the only template change.
    - terser runs with top-level mangling. That is safe because nothing outside the script refers to its names: there are no inline handlers and no second script. terser never mangles undeclared globals (`t`, `p`, `show`, `boot`, `document` and the rest) and never shadows them.
@@ -178,7 +178,9 @@ The tests:
   - (b) The CRLF tree gives the same bytes as the LF tree.
 - **K6 build failures (1 test).** Each case is a fresh temp tree (as in K5) with a fresh OUT path:
   - (a) `export default 0;` appended to `web/term.js`;
-  - (b) `const term = 0;` appended to `web/loop.js`.
+  - (b) `const term = 0;` appended to `web/loop.js`;
+  - (c) `import { Bus as B } from './memory.js';` added to a module (an `as` import must fail, not be silently deleted), also over an existing OUT, which stays unchanged;
+  - (d) control: an extra plain `import { hex } from './memory.js';` still packs.
 
   Each gives a non-zero exit, non-empty stderr, and no OUT file.
 - **K8 reference round trip (1 test, needsBuild).** K1 and K2 with `build/ref/Image` and `build/dts/ref.dtb`:
@@ -218,6 +220,8 @@ The tests:
 | unpacker uses `fetch` of a `data:` URL | K1 (no `fetch` in the context, so no call before the timeout) | |
 | DTB and image gzipped as two members | K2 b (ISIZE = 100,003) | K1, if Node's stream accepts members |
 | image gzipped, then the whole gzipped again | K2 a; K1 | |
+| Node zlib instead of `gzip -9n` | K2b (and K8 on the real Image) | |
+| `import { a as b }` deleted silently | K6 c | |
 | level below 9 | K8 (c) on the real Image | K2 c on F (sizes may tie) |
 | imports or `export` not stripped | K1 (pack fails) | |
 | the strip only matches `\n` line ends | K5 b (pack fails or output differs) | K5 a |
@@ -236,7 +240,7 @@ The tests:
 | `k` stays global | P7 | K9 |
 | default target still refuses, or `size` passes over the cap | M1, M2 | |
 
-**Planned tests.** K1 to K6 and K8: 7. K9: 1. P7: 1. Nine Node tests, plus the M1 and M2 shell checks.
+**Planned tests.** K1 to K6, K2b (near-repeat fixture where Node zlib level 9 is clearly worse than `gzip -9n`) and K8: 8. K5 also checks the gzip header (OS byte 3, no time). K9: 1. P7: 1. Nine Node tests, plus the M1 and M2 shell checks.
 
 **Pins.**
 - K4 a and b are scans of the build output: Node has no HTML parser, and the properties (byte set, one script element) belong to the shipped file itself.

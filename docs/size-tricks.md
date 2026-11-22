@@ -164,6 +164,15 @@ Costs: the ternary chain is dense (every trick has a comment); unspecified bytes
 - The Ctrl guard is one ternary: `e.ctrlKey > e.altKey ? k > "?" && char : k` (+8 B), and AltGr still types.
 Costs: spare parameters and numeric-typed flags are load-bearing, and the page-global `k` in the template (+1 B to make it local) can clash with inlined code in #38.
 
+### The packer: where the bytes went (#38)
+`tools/pack.js` builds one payload (DTB then image), compresses it once and inlines the emulator. The page costs: unpacker 175 B, template 486 B raw, emulator 4,134 B minified, whole script 5,402 B.
+- Layout header: none. The DTB length is a literal in the unpacker (4 digits with the DTB first; 7 with the image first), and `machine()` already places both parts.
+- Unpacker: `new Response(u8).body.pipeThrough(new DecompressionStream('gzip'))`, `Response.bytes()`, `slice`, unpadded base64 (`atob` accepts it). Floor: Chrome 132+, Firefox 128+, Safari 18+.
+- Compressor choice is the biggest single lever so far: GNU `gzip -9n` beats Node zlib level 9 by 1.7% on the reference payload (-35.7 KB in the file).
+- terser: `-c passes=3` saves 18 B over one pass (4 or 6 passes: nothing more); `ascii_only` costs 18 B (ESC and DEL escaped so every byte is printable ASCII); top-level mangling is safe because nothing outside the script names its variables.
+- Measured and rejected: `--ecma 2020`, `unsafe`, `unsafe_math`, `pure_getters`, `passes=5`, `wrap_func_args=false` (0 B each); `unsafe_methods` (+20 B).
+Costs: the build needs terser and GNU gzip in the image; the packer fails loudly on any import form other than `import { a, b } from './x.js';`.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
