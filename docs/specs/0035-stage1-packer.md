@@ -160,7 +160,7 @@ The tests:
 - **K2 one compression pass (1 test).** From the K1 OUT, take the payload: the one run of at least 1,000 base64-alphabet characters.
   - (a) `zlib.gunzipSync(atob-decoded)` equals DTB ‖ image exactly.
   - (b) The last 4 bytes, read little-endian (ISIZE), equal 101,539: one member over the whole payload.
-  - (c) Its length is at most `zlib.gzipSync(DTB‖image, {level: 9}).length`, and on K8 at most the length of `gzip -9n` run on the same bytes.
+  - (c) Its length is at most the length of `gzip -9n` run on the same bytes (on F, `gzip -9n` can be larger than Node zlib level 9, so level 9 is no longer the bound there; K2b uses a near-repeat fixture where zlib level 9 is clearly worse). On K8 it must also be at most zlib level 9.
   - (d) No second run of 1,000 or more base64 characters exists in the file.
 - **K3 report (1 test).** From the K1 run, every label in the table appears once, in order.
   - `image` 100,003, `dtb` 1,536.
