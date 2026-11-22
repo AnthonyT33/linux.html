@@ -97,12 +97,24 @@ ENV PATH="/opt/riscv32-nommu/bin:${PATH}"
 #   device-tree-compiler   dtc, turns our .dts hardware description into a .dtb.
 #   qemu-system-misc  Debian ships qemu-system-riscv32 inside this package.
 #   ca-certificates   so later layers can download over HTTPS.
+#   flex, bison       build Kconfig's parser: `make tinyconfig` fails without
+#                     them. (bc, which kbuild also runs, is in the Buildroot
+#                     layer above.) Here, not there, so editing this list keeps
+#                     the 30-minute Buildroot layer cached.
+#   libssl-dev        OpenSSL headers for the kernel's host tools (module and
+#                     certificate signing), in case a kernel option needs them.
+#   libelf-dev        libelf headers for host tools that read ELF objects
+#                     (objtool, resolve_btfids), likewise.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
+      bison \
       build-essential \
       ca-certificates \
       cpio \
       device-tree-compiler \
+      flex \
+      libelf-dev \
+      libssl-dev \
       qemu-system-misc \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*

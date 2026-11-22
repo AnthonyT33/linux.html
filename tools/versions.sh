@@ -31,6 +31,9 @@ show dtc        dtc --version
 show qemu-rv32  qemu-system-riscv32 --version
 show node       node --version
 show terser     terser --version
+show flex       flex --version
+show bison      bison --version
+show bc         bc --version
 show cross-gcc  "$TRIPLE-gcc" --version
 show cross-ld   "$TRIPLE-ld" --version
 
@@ -55,5 +58,13 @@ fi
 march=$("$TRIPLE-gcc" -Q --help=target 2>/dev/null | awk '$1 == "-march=" { print $2 }')
 echo "cross -march:    $march"
 case $march in rv32imac*) ;; *) echo "cross -march:    expected rv32imac..., wrong ISA"; status=1 ;; esac
+# libssl-dev and libelf-dev have no binary to run: check their headers.
+for h in openssl/ssl.h gelf.h; do
+    if [ -f "/usr/include/$h" ]; then
+        printf '%-16s present\n' "$h:"
+    else
+        printf '%-16s MISSING\n' "$h:"; status=1
+    fi
+done
 
 exit $status
