@@ -25,7 +25,8 @@ Several functions keep their state or locals in spare default parameters after t
 ## The `boot` contract (#38)
 - The inline script also defines a global `boot(image, dtb)`, and expects `machine` (from `emulator/machine.js`), `loop` and `key` in its scope next to `term`. The packer inlines them.
 - `image` and `dtb` are Uint8Arrays. The unpacker calls `boot` once, after decoding.
-- `boot` builds the machine `m` with an output array `o`, starts `loop(m, o, show, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` on the window and `onpaste` on the document (Window has no `onpaste`: a bare `onpaste=` is a plain variable and never fires).
+- The loop's output callback (its third argument) is called with one argument, a batch's bytes, and only for a batch that printed something. It calls `show(bytes)`, then looks for the boot timeline's next markers (#42, below).
+- `boot` builds the machine `m` with an output array `o`, starts `loop(m, o, b => …, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` on the window and `onpaste` on the document (Window has no `onpaste`: a bare `onpaste=` is a plain variable and never fires).
 - `keydown`: when `key(e)` gives bytes, the default is prevented and they go to `send`; otherwise the event is left alone, so F5, F12, Ctrl+V, the Ctrl zoom keys and the Meta shortcuts keep working. The key is held in the handler's spare parameter `k`, so it is local.
 - `paste`: the clipboard's text goes to `send`, which turns CRLF and LF into CR. `getData` is called as a tagged template, so its argument is `['text']`, which the browser turns into the string `text`.
 - Poweroff or restart stops the loop and leaves the last output on screen; there is no reboot.
@@ -44,15 +45,15 @@ Several functions keep their state or locals in spare default parameters after t
 
 ## The CPU panel (#40)
 - The panel is shown exactly while the machine is held. The F8 pause and every F9 render the terminal text followed by the panel, through `show`'s second argument, so it is text only (`textContent`) and scrolled into view. F8 resume first runs the resume batch with `send('')`, then renders the terminal text alone, so the panel goes at once even when that batch prints nothing. The five window keys (#41, below) re-render it; other keys and paste while held render nothing, so the panel stays.
-- It is built only in the F8 and F9 branches. Nothing runs per instruction or per batch while the machine runs: the loop's own `show(bytes)` calls render the terminal only.
+- It is built only in the F8 and F9 branches. Nothing of it runs per instruction or per batch while the machine runs: the loop's callback renders the terminal only (and looks for the timeline markers, #42).
 - Format: a newline, then 7 lines; every value is 8 lowercase hex digits, zero-padded, so a negative register shows in two's complement. No labels (size); the legend is here.
   1. `pc word text`: pc, the 32-bit word at pc and `disasm(word, pc)`, the node runner's trace line. When pc is outside RAM (`0x80000000` to `0x83ffffff`, for example pc 0 after a trap with mtvec 0) the line is `pc ????????`. Devices are never read (a read would have side effects, such as taking a byte off the UART); the runner would read them. Unspecified: a pc in the last 3 bytes of RAM, where the word read runs off the end.
   2. to 5. `x0` to `x31`, eight per line (`x0`..`x7`, `x8`..`x15`, ...).
   6. the trap CSRs in the node runner's order: mstatus mie mip mtvec mscratch mepc mcause mtval.
   7. the privilege as a number: `00000003` is M-mode, `00000000` is U-mode.
 - The line-1 instruction is the next one to run, the word at pc. If an interrupt is pending and enabled (mip & mie, with mstatus.MIE set), the next step takes the trap instead of running it.
-- **Names the template uses:** from the inlined script `term`, `loop`, `key`, `machine`, `disasm` and memory.js's `hex`; from the browser `prompt` (F2, #41). The panel builder `P`, its value formatter `h`, the map pairs `M` and the view base `B` are `boot` spare parameters, so they add no page global. `P` is called with no arguments and `disasm` with exactly `(word, pc)`, their exact-arity rules.
-- From the machine the page reads `cpu.pc`, `cpu.regs`, `cpu.c`, `cpu.p`, `cpu.bus.go` (line 1 of the panel only), `cpu.bus.ram` and `cpu.bus.regions`.
+- **Names the template uses:** from the inlined script `term`, `loop`, `key`, `machine`, `disasm` and memory.js's `hex`; from the browser `prompt` (F2, #41). The panel builder `P`, its value formatter `h`, the map pairs `M`, the view base `B`, and the timeline's marker list `K` and next-stage index `j` are `boot` spare parameters, so they add no page global. `P` is called with no arguments and `disasm` with exactly `(word, pc)`, their exact-arity rules.
+- From the machine the page reads `cpu.pc`, `cpu.regs`, `cpu.c`, `cpu.p`, `cpu.bus.go` (line 1 of the panel only), `cpu.bus.ram`, `cpu.bus.regions` and `steps` (the boot timeline, #42). Besides `h`, it writes only the timeline's counts, as the machine object's keys `0` to `3`: the machine has no numeric keys, so they clash with nothing and save a counts array.
 - The decoder's bytes are the report's `inspector` row (`tools/README.md`); the panel glue, the memory view and the run controls live in the template's script and count in the page row.
 
 ## The memory map and hex view (#41)
@@ -79,6 +80,44 @@ Several functions keep their state or locals in spare default parameters after t
 
   While the machine runs these keys are untouched: not cancelled, nothing drawn, no prompt, B unchanged. `key()` maps none of them, so they never reach the guest. A Mac needs Fn+Up, Fn+Down, Fn+Left, Fn+Right and Fn+F2. Keys with modifiers are unspecified.
 - The prompt's text only ever reaches `parseInt`, never the DOM.
+
+## The boot timeline (#42)
+- While held, the hex view is followed by 5 lines, in the same text and built at the same times (F8 pause, F9 and the five window keys). Nothing of it is drawn while the machine runs; there is no live progress display.
+- **Format.** Four stage lines, `count marker`, in boot order, then `count now`:
+
+  ```
+  2048 Linux version
+  3072 init process
+  4096 login:
+  - # 
+  4096 now
+  ```
+
+  `count` is the instruction count (`m.steps`) at which the console first showed the stage's marker, in decimal and unpadded, or `-` if it has not yet. The last line is `m.steps` read at render time, so each F9 adds 1 to it while the stage counts stay put.
+- **Markers, which are also the labels** (no second name table):
+
+  | Stage | Marker | Reference image line that carries it | Printed by |
+  | --- | --- | --- | --- |
+  | kernel up, console up | `Linux version` | `[    0.000000] Linux version 6.1.14 ...` | kernel |
+  | init started | `init process` | `Run /init as init process` | kernel |
+  | login prompt | `login:` | `buildroot login: ` | userland (getty) |
+  | shell prompt | `# ` | `~ # ` | userland (shell) |
+
+  No "first instruction" stage: it is always step 0. No "rootfs mounted" stage: the reference kernel prints no line when it unpacks the initramfs.
+- **Detection rules.**
+  - Every marker is console text. The page looks for it in the terminal text (the term model's lines joined by `\n`, exactly what `show` writes before any held suffix), never in the panel, the hex view's ASCII column or the timeline's own labels, so the held text cannot trigger a stage.
+  - The search runs only when the loop hands a batch's output to its callback, after `show(bytes)`: a batch that printed nothing does no timeline work, and nothing runs per instruction or inside `m.run`.
+  - **Ordered:** stage k is looked for only once stages 0 to k−1 are recorded, and several can be recorded in one batch, which then share its count. So a short marker such as `# ` cannot fire early on a kernel line, and once `# ` is recorded the callback does one index test and no search, for good. A batch with output while a stage is pending does at most (stages recorded in it + 1) searches. The cost: if a stage never appears, every later one stays `-`.
+  - **The whole terminal text is searched, not only the new bytes,** so a marker split across two batches is found at the batch that completes it.
+  - The markers are matched with `String.prototype.match`, which is shorter than `includes` and equivalent only because no marker holds a regex special character. A new marker must keep it that way.
+  - Counts are set once and never changed; a resume or a pause keeps them.
+- **Precision: one batch.** A stage gets `m.steps` at the end of the batch that printed its marker, so it can be up to one batch late (at most 20 ms of instructions). An F9 step that completes a marker records nothing itself; today the next loop batch with output records it, with its own count. Which of the two records it is unspecified, and no test asserts either.
+- **Count, not time.** `m.steps` is exact and deterministic. It is not guest time, because the loop fast-forwards idle time (#37); the printk timestamps in the log above already show guest seconds. It is also not the Node runner's count, which spins through WFI and so is larger (61,472,768 steps to login).
+- **CPU events were declined.** A guest-state test such as "first U-mode step means init started" would need a check on every batch, or emulator bytes on the hot path, for a moment the console already marks within one batch.
+- **If boot messages are dropped, none of the four markers works.** `Linux version` and `init process` are kernel messages, so a kernel built without them (no printk, or a quiet console) never prints them. `login:` and `# ` come from userland and would still be printed, but the ordered rule never looks for them until `Linux version` is recorded, so the whole timeline stays `-`. Making the userland stages independent would need an unordered search, which lets `# ` fire on a kernel line.
+- **Known limits.**
+  - Typed text that the guest echoes counts as console text, so typing `# ` at `login:` records the shell stage.
+  - The markers fit the reference image. Milestone 5's own kernel still prints `Linux version` and `Run %s as init process`; Milestone 6's own init and shell may print no `login:` and another prompt, so the table is revisited there.
 
 ## Why the page looks the way it does
 - `*{margin:0}` covers both the body's and the `<pre>`'s default margins, so the `<pre>` at `height:100vh` fills the window without a page scrollbar; `overflow:auto` gives it its own.
