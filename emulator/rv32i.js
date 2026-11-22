@@ -1,13 +1,16 @@
-// RV32I arithmetic and logic: LUI, AUIPC, OP-IMM (0x13) and OP (0x33), and
-// the loads (LOAD 0x03) and stores (STORE 0x23).
+// RV32I, the whole base integer set: LUI, AUIPC, OP-IMM (0x13) and OP (0x33),
+// the loads (LOAD 0x03) and stores (STORE 0x23), and control flow: the
+// conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F).
 //
 // Every instruction is one 32-bit word; the low 7 bits (the opcode) pick the
 // handler in cpu.js. The rest of the word is laid out by format:
 //
 //   R-type  funct7[31:25] rs2[24:20] rs1[19:15] funct3[14:12] rd[11:7]  opcode   (OP)
-//   I-type  imm[31:20]               rs1[19:15] funct3[14:12] rd[11:7]  opcode   (OP-IMM, LOAD)
+//   I-type  imm[31:20]               rs1[19:15] funct3[14:12] rd[11:7]  opcode   (OP-IMM, LOAD, JALR)
 //   S-type  imm[31:25]    rs2[24:20] rs1[19:15] funct3[14:12] imm[11:7] opcode   (STORE)
+//   B-type  imm[12|10:5]  rs2[24:20] rs1[19:15] funct3[14:12] imm[4:1|11] opcode (BRANCH)
 //   U-type  imm[31:12]                                        rd[11:7]  opcode   (LUI, AUIPC)
+//   J-type  imm[20|10:1|11|19:12]                             rd[11:7]  opcode   (JAL)
 //
 // The fields sit at the same place in every format, so one decode serves all:
 // rd is the destination, rs1/rs2 the sources, funct3 the operation. A store
@@ -36,8 +39,34 @@
 // Results are stored straight into the Int32Array registers, which wraps
 // add/sub modulo 2**32 and turns compare booleans into 1/0, and JS shifts use
 // only the low 5 bits of the amount, so no masking or normalising is needed.
+//
+// Branches and jumps: B and J immediates are offsets from this instruction's
+// address (pc-relative), always even, because instructions are at least
+// 2-aligned, so bit 0 is not stored and the range doubles: +-4 KiB for a
+// branch, +-1 MiB for JAL. Their bits look shuffled, but the sign is always
+// bit 31 and most bits sit where S (B-type) or I (J-type) keeps them, so the
+// hardware's immediate selection needs few multiplexers. JAL rd,off and
+// JALR rd,imm(rs1) store the return address pc + 4 in rd: `jal ra,f` is a
+// call, `jalr x0,0(ra)` the return, and `jal x0,off` the plain jump `j`.
+// JALR clears bit 0 of rs1 + imm, which keeps targets 2-aligned and lets
+// software keep a tag in the low bit of a function pointer. It reads rs1
+// before writing rd, so rd == rs1 works. Targets and links wrap mod 2**32.
+//
+// Targets are not checked for alignment: an address outside memory faults on
+// the next fetch, and a 2-aligned one in RAM just runs. Milestone 3 (traps)
+// and Milestone 7 (C extension, where 2-aligned targets become legal) revisit
+// that.
+//
+// A taken jump sets cpu.pc = target - 4, and the `pc + 4 >>> 0` that step()
+// runs after every handler completes it and keeps pc unsigned, so step()
+// needs no "pc was changed" flag. cpu.pc holds the unfinished value only for
+// the rest of the handler, where nothing reads it.
 
 import { IllegalInstructionError } from './cpu.js';
+
+// Shared by the three handlers that reject reserved encodings: a call in a
+// `&&` chain is shorter than an `if` with its own throw at each site.
+const illegal = (cpu, word) => { throw new IllegalInstructionError(cpu.pc, word); };
 
 // Indexed by funct3; `sub` is bit 30 where it selects SUB or SRA.
 const alu = [
@@ -60,8 +89,7 @@ const arith = (cpu, word) => {
   // funct3 0 (SUB) and 5 (SRA/SRAI), the two values where `funct3 % 5` is 0.
   // SLLI with 0x20 falls out of the same rule. Checked before the write so an
   // illegal word changes nothing.
-  if ((isOp || funct3 % 4 == 1) && (funct7 & 95 || funct7 && funct3 % 5))
-    throw new IllegalInstructionError(cpu.pc, word);
+  (isOp || funct3 % 4 == 1) && (funct7 & 95 || funct7 && funct3 % 5) && illegal(cpu, word);
   // In OP-IMM funct3 0 (ADDI), bit 30 is just an immediate bit, not SUB.
   regs[word >> 7 & 31] = alu[funct3](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
 };
@@ -89,7 +117,7 @@ const memory = (cpu, word) => {
   // Bit funct3 (+ 8 for a store) of 0xf8c8 is set for the reserved encodings:
   // LOAD funct3 3, 6, 7 and STORE funct3 3 to 7. Checked before the Bus call
   // so an illegal word never faults on memory or writes it.
-  if (0xf8c8 >> funct3 + isStore / 4 & 1) throw new IllegalInstructionError(cpu.pc, word);
+  0xf8c8 >> funct3 + isStore / 4 & 1 && illegal(cpu, word);
   // One Bus call for both, through bus.go, which takes the width as a number
   // where the named load8..store32 wrappers would need a six-way choice.
   // The S offset is the I offset (word >> 20, sign-extended) with its low
@@ -106,9 +134,40 @@ const memory = (cpu, word) => {
   ) << shift >> shift;
 };
 
-/** Registers the RV32I arithmetic, logic, load and store handlers on a Cpu. */
+// One handler for BRANCH (0x63), JALR (0x67) and JAL (0x6F): opcode bit 2 is
+// set for the two that link, and bit 3 only for JAL.
+const jump = (cpu, word) => {
+  // rs1 is read here, before the link write, so JALR with rd == rs1 jumps
+  // through the old value. For JAL these bits are immediate and `a` goes
+  // unused. `imm` is the sign-extended I immediate, the base of the B and J
+  // ones, and its low 5 bits are the rs2 field.
+  const regs = cpu.regs, funct3 = word >> 12 & 7, a = regs[word >> 15 & 31], imm = word >> 20;
+  // Bit funct3 + 2 * (word & 12) of 0xfe0c is set for the reserved encodings:
+  // BRANCH funct3 2 and 3 (bits 2, 3) and JALR funct3 1 to 7 (bits 9 to 15).
+  // JAL lands on bits 24 to 31, all clear, as it has no funct3.
+  0xfe0c >> funct3 + (word & 12) * 2 & 1 && illegal(cpu, word);
+  // JAL and JALR: the link uses cpu.pc before it moves. The J immediate keeps
+  // imm's sign (bits 20 up) and imm[10:1]; imm[19:12] are word bits 19:12 in
+  // place, and imm[11] is word bit 20. `& -2` clears JALR's bit 0 and leaves
+  // the always-even JAL target alone.
+  if (word & 4)
+    regs[word >> 7 & 31] = cpu.pc + 4,
+    cpu.pc = (word & 8 ? cpu.pc + (imm & -1046530 | word & 0xff000 | word >> 9 & 2048) : a + imm) - 4 & -2;
+  // Branches. BEQ/BNE subtract (alu 0 with sub set), BLT/BGE and BLTU/BGEU
+  // use SLT and SLTU (alu 2 and 3, at funct3 >> 1). `!` makes "equal" and
+  // "not less" true, and bit funct3 of 0x52 flips that back for BNE, BLT and
+  // BLTU. The B immediate is the S one (imm & -32 | word >> 7 & 31) with its
+  // bit 0, B's imm[11], moved to bit 11, where S has a copy of the sign.
+  // A branch not taken leaves pc alone, and step() adds the 4.
+  else if (!alu[funct3 >> 1](a, regs[imm & 31], 1) ^ 0x52 >> funct3 & 1)
+    cpu.pc += (imm & -2080 | word >> 7 & 30 | word << 4 & 2048) - 4;
+};
+
+/** Registers the RV32I handlers on a Cpu. */
 export const rv32i = cpu => {
   // OP-IMM 0x13 and OP 0x33 sit 4 below AUIPC 0x17 and LUI 0x37, and 16
   // above LOAD 0x03 and STORE 0x23.
-  for (const opcode of [0x13, 0x33]) cpu.register(opcode, arith), cpu.register(opcode + 4, upper), cpu.register(opcode - 16, memory);
+  [0x13, 0x33].map(opcode => (cpu.register(opcode, arith), cpu.register(opcode + 4, upper), cpu.register(opcode - 16, memory)));
+  // Listed rather than a stride loop, which would also claim the reserved 0x6B.
+  [0x63, 0x67, 0x6f].map(opcode => cpu.register(opcode, jump));
 };
