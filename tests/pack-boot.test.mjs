@@ -7,7 +7,7 @@
 // build/dts/ref.dtb: fails in the container, skipped on a host, with a hint each time.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { disasm } from '../emulator/disasm.js';
@@ -15,7 +15,7 @@ import { REF_DTB, REF_IMAGE, REPO, needsBuild, openPage, pack } from './pack-pag
 
 const GUARD_CALLBACKS = 200000;
 
-needsBuild('the packed page boots the reference image to a login prompt and a root shell through its own keydown handler, shows a real panel on F8 and F9 and resumes on F8', { timeout: 600000 }, async (t) => {
+needsBuild('the packed page boots the reference image to a login prompt and a root shell through its own keydown handler, shows a real panel, memory map and hex view on F8 and F9, moves the window with Home and End and resumes on F8', { timeout: 600000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pack-boot-'));
   const out = join(dir, 'linux.html');
   const r = pack(REPO, REF_IMAGE, REF_DTB, out);
@@ -48,28 +48,60 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
     await pump('# ', 'the shell prompt after root');
     assert.equal(prevented, 5);
 
-    // The panel is what follows the last "# ": a newline, the instruction line, then four register rows, the CSR row and priv.
+    // The held text is what follows the shell prompt: a newline, then 29 lines. Lines 1 to 7 are the CPU panel (the instruction line,
+    // four register rows, the CSR row, priv), 8 to 13 the RAM map and 14 to 29 the hex view at `base`. The prompt is taken from
+    // the text before F8, because the view's ASCII column may itself hold "# ".
+    const h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
+    const imageLength = readFileSync(REF_IMAGE).length, dtbLength = readFileSync(REF_DTB).length;
+    const press = (name) => {
+      let prevented = 0;
+      const r = onkeydown({ key: name, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault() { prevented++; } });
+      return { r, prevented };
+    };
     const key = (name) => {
-      const r = onkeydown({ key: name, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault() {} });
+      const { r } = press(name);
       assert.notStrictEqual(r, false, `${name}: the handler returned false, which cancels the event`);
     };
-    const checkPanel = (when) => {
-      const text = page.pre.textContent, at = text.lastIndexOf('# ');
-      assert.ok(at >= 0 && text.slice(at + 2).startsWith('\n'), `${when}: no panel after the prompt; ${tail()}`);
-      const lines = text.slice(at + 3).trimEnd().split('\n');
-      assert.equal(lines.length, 7, `${when}: ${lines.length} lines; ${tail()}`);
+    const nav = (name) => {
+      const { r, prevented } = press(name);
+      assert.ok(r === false || prevented > 0, `${name}: the window key was not cancelled`);
+    };
+    const prompted = page.pre.textContent;
+    assert.ok(prompted.endsWith('# '), `the shell prompt; ${tail()}`);
+    const checkPanel = (when, base) => {
+      const text = page.pre.textContent;
+      assert.ok(text.startsWith(prompted) && text.slice(prompted.length).startsWith('\n'), `${when}: no panel after the prompt; ${tail()}`);
+      const lines = text.slice(prompted.length + 1).replace(/\n+$/, '').split('\n');
+      assert.equal(lines.length, 29, `${when}: ${lines.length} lines; ${tail()}`);
       const m = /^([0-9a-f]{8}) ([0-9a-f]{8}) (.+)$/.exec(lines[0]);
       assert.ok(m, `${when}: the instruction line is ${JSON.stringify(lines[0])}`);
       assert.equal(m[3], disasm(parseInt(m[2], 16), parseInt(m[1], 16)), `${when}: the text for word ${m[2]} at ${m[1]}`);
       for (const l of lines.slice(1, 6)) assert.match(l, /^([0-9a-f]{8} ){7}[0-9a-f]{8}$/, `${when}: ${JSON.stringify(l)}`);
       assert.match(lines[6], /^0000000[03]$/, `${when}: priv line ${JSON.stringify(lines[6])}`);
+      assert.deepStrictEqual(lines.slice(7, 11), ['80000000 84000000 ram', '10000000 10000100 uart', '11000000 11010000 clint', '11100000 11101000 syscon'], `${when}: the bus regions`);
+      assert.equal(lines[11], `80000000 ${h8(0x80000000 + imageLength)} image`, `${when}: the image line`);
+      assert.equal(lines[12], `${h8(0x84000000 - 192 - dtbLength)} ${h8(0x84000000 - 192)} dtb`, `${when}: the dtb line`);
+      lines.slice(13).forEach((l, k) => {
+        assert.match(l, /^[0-9a-f]{8}( ([0-9a-f]{2}|\?\?)){16} [\x20-\x7e]{16}$/, `${when}: view row ${k} is ${JSON.stringify(l)}`);
+        assert.equal(l.slice(0, 8), h8(base + 16 * k), `${when}: view row ${k} address`);
+      });
+      return lines;
     };
 
     key('F8');
     if (page.live) page.fire();
-    checkPanel('after F8');
+    const held = checkPanel('after F8', 0x80000000);
+    const [pc, word] = held[0].split(' ');
+    nav('Home');
+    const home = checkPanel('after Home', parseInt(pc, 16));
+    assert.equal(home[13].slice(0, 8), pc, 'Home: the view starts at pc');
+    assert.equal(home[13].split(' ').slice(1, 5).reverse().join(''), word, 'Home: the first four bytes are the word at pc, little-endian');
+    const sp = held[1].split(' ')[2];
+    nav('End');
+    const end = checkPanel('after End', parseInt(sp, 16));
+    assert.equal(end[13].slice(0, 8), sp, 'End: the view starts at x2');
     key('F9');
-    checkPanel('after F9');
+    checkPanel('after F9', parseInt(sp, 16));
     key('F8');
     assert.ok(page.pre.textContent.endsWith('# '), `the panel is still there after the resume; ${tail()}`);
     for (const k of ['e', 'c', 'h', 'o', ' ', 'o', 'k', 'Enter']) key(k);
