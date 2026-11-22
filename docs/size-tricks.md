@@ -120,6 +120,9 @@ MRET sets `pc = mepc - 4` like every jump. MPP only holds 0 or 3, so a CSR write
 ### A device as one expression
 The CLINT (`emulator/clint.js`, 150 B minified) keeps its registers in a plain object keyed by `offset % 3` (offsets 0, 0x4000, 0x4004 become 0, 1, 2), so a store needs no decode and an unwritten mtimecmp sums to NaN, which never fires, with no reset code. mtime is one double, so a tick has no carry and the Bus's own mask turns it into two words (`t` and `t / 2**32`). A store recomputes by calling `tick(0)`, and the device writes mip in one assignment. The cost is that out-of-spec stores alias a register (documented in the header). Using a method for `store` rather than an arrow keeps it returning nothing, which SC.W needs. (#27)
 
+### The UART is two methods and one kept register
+The UART (`emulator/uart.js`, 105 B minified) holds no register file: only LCR is kept, as a third factory parameter (closure state for free, about 11 B less than a body with `let`). The host owns both directions: output is one callback, input is the host's own array. An empty `shift()` gives undefined, which the Bus mask turns into 0, and the data-ready bit is `0 in rx` (4 B shorter than `rx.length > 0`; valid because the host only pushes and the device only shifts, so `rx` has no holes). A THR store is dropped while the divisor latch is open by one test, `offset | lcr & 128`. No interrupt line, so no IER or IIR state: the guest polls. Cost: wider-than-byte and out-of-range accesses are unspecified (documented in the header). (#28)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
