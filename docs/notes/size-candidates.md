@@ -69,3 +69,8 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - terser `unsafe_arrows` (-4 B, turns `machine` into an arrow): better done in the source as `export const machine = (...) =>`.
 - Image first and `boot(t, t.slice(-1536))` (about -13 B): breaks K1's byte-identical image argument.
 - Known limits: a corrupt payload leaves a blank page and a console error; no loading text; browser floor is set by `Response.bytes()` (Chrome 132+, Firefox 128+, Safari 18+).
+
+## Declined in #39 (run controls)
+- A pause/step button or an on-page "paused" marker: about 40 to 80 B for the button (plus an inline handler), 25 to 35 B for a title marker. Revisit with #40's panel, which can show it for free.
+- Calling `preventDefault` on F8/F9: 0 B saved, and Firefox's F9 Reader View is still to check in #43.
+- Skipping the re-render on a step with no new output: a few bytes more code for a scroll-to-bottom nicety.

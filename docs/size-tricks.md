@@ -164,6 +164,13 @@ Costs: the ternary chain is dense (every trick has a comment); unspecified bytes
 - The Ctrl guard is one ternary: `e.ctrlKey > e.altKey ? k > "?" && char : k` (+8 B), and AltGr still types.
 Costs: spare parameters and numeric-typed flags are load-bearing, and the page-global `k` in the template (+1 B to make it local) can clash with inlined code in #38.
 
+### Run controls in 73 B (#39)
+Two keys in the existing handler, nothing else.
+- `m.h^=1` as a toggle (undefined^1 is 1), then `||s('')` to resume only when the result is 0.
+- `o.splice(m.run(m.h=1))`: pause, run one step and flush in one expression, relying on `run()` returning undefined and `splice(undefined)` emptying the array.
+- Measured and equal (1,541): the F-key branch after the key path, an extra `c=e.key` local, reading `e.key` twice. A `c<'F8'|c>'F9'` chain was 1,546.
+- The zoom fix `!k||s(...)` costs 1 B; making `key()` return 0 also costs 1 B and would block AltGr characters below "@" on some layouts if folded into its first test.
+
 ### The packer: where the bytes went (#38)
 `tools/pack.js` builds one payload (DTB then image), compresses it once and inlines the emulator. The page costs: unpacker 175 B, template 486 B raw, emulator 4,134 B minified, whole script 5,402 B.
 - Layout header: none. The DTB length is a literal in the unpacker (4 digits with the DTB first; 7 with the image first), and `machine()` already places both parts.
