@@ -277,13 +277,15 @@ export const rv32i = cpu => {
   // MISC-MEM: FENCE and FENCE.I are funct3 0 and 1, the two values with
   // funct3 bits 2:1 clear, so the handler is only that legality check.
   cpu.register(0x0f, (cpu, word) => word >> 13 & 3 && illegal(cpu, word));
-  // AMO (see the header). m and r are locals, declared as spare parameters
-  // so the rd write can be one expression. Legality comes before any Bus
-  // call: funct3 2, a legal funct5, and rs2 0 for LR.
-  cpu.register(0x2f, (cpu, word, m, r) => {
-    const regs = cpu.regs, bus = cpu.bus, funct5 = word >>> 27, a = regs[word >> 15 & 31], rs2 = word >> 20 & 31, b = regs[rs2];
-    (word >> 12 & 7 ^ 2 || funct5 > 3 && funct5 & 3 || funct5 == 2 && rs2) && illegal(cpu, word);
+  // AMO (see the header). The locals are spare parameters, so the handler is
+  // one expression: step() always calls it with exactly two arguments, so
+  // the defaults always run, left to right, and a and b are read before rd is
+  // written. m and r have no default and start undefined.
+  cpu.register(0x2f, (cpu, word, m, r, regs = cpu.regs, bus = cpu.bus, funct5 = word >>> 27, a = regs[word >> 15 & 31], rs2 = word >> 20 & 31, b = regs[rs2]) =>
     // rd is written last: the register store happens after the right side.
+    // Legality is its first test, so it runs before any Bus call, and
+    // illegal throws before the write: funct3 2, a legal funct5, and rs2 0
+    // for LR. (`?:` binds looser than `||`, so the whole chain is the test.)
     // SC (funct5 3) stores b only if the reservation is a; rd and cpu.r both
     // get true (1, failed) or the Bus store's undefined (0, succeeded), so
     // a device's store() must return nothing.
@@ -294,11 +296,12 @@ export const rv32i = cpu => {
     // The compare picks m for MIN and MINU when m is below b; funct5 bit 2
     // flips it for MAX and MAXU. Of the rest only SWAP has bit 0 set and
     // only LR bit 1, and LR reserves a instead of storing.
-    regs[word >> 7 & 31] = funct5 - 3
+    regs[word >> 7 & 31] = word >> 12 & 7 ^ 2 || funct5 > 3 && funct5 & 3 || funct5 == 2 && rs2
+      ? illegal(cpu, word)
+      : funct5 - 3
       ? (r = alu[0x33227640 >> funct5 & 15](m = bus.go(a, 4) | 0, b),
         funct5 & 2 ? cpu.r = a : bus.go(a, 4, funct5 & 1 ? b : funct5 > 15 ? r ^ funct5 >> 2 & 1 ? m : b : r), m)
-      : cpu.r = cpu.r !== a || bus.go(a, 4, b);
-  });
+      : cpu.r = cpu.r !== a || bus.go(a, 4, b));
   // SYSTEM: once the opcode is 0x73, `word >> 7 & -8193` is zero only for
   // ECALL and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
   // masked out; `>>` makes a word with bit 31 set negative, never zero. Then
