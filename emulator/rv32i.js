@@ -208,8 +208,9 @@ export const rv32i = cpu => {
   // time, so a host can install, swap or remove it between steps.
   //
   // Milestone 3 seam: that fallback slot is where ECALL/EBREAK trap entry
-  // (causes 11 and 3) goes, and `illegal` becomes an illegal-instruction trap
-  // (cause 2) for every handler at once. CSR instructions, MRET and WFI then
+  // (cause 8 from U-mode, 11 from M-mode, and 3) goes, and `illegal` becomes
+  // an illegal-instruction trap (cause 2) for every handler at once; step()'s
+  // own unregistered-opcode throw must become one too. CSR instructions, MRET and WFI then
   // join the legal set here, or a replacement 0x73 handler is registered.
   cpu.register(0x73, (cpu, word) => (word >> 7 & -8193 ? illegal : cpu.ecall || illegal)(cpu, word));
 };
