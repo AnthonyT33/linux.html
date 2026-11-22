@@ -14,17 +14,18 @@
 //   - pc moves by 4 after each instruction, and is still the address of the
 //     current instruction while its handler runs;
 //   - x0 is hard-wired to zero, however a handler writes it;
-//   - a word whose opcode has no handler is an illegal instruction, and the
-//     error leaves pc and registers as they were;
-//   - fetching from an address outside memory is a bus error, which passes
-//     through unchanged (it is not an illegal instruction).
+//   - a word whose opcode has no handler is an illegal instruction: the step
+//     takes a trap (cause 2, see trap-check.mjs) and retires nothing;
+//   - fetching from an address outside memory is a fetch access fault: a trap
+//     with cause 1 and the address in mtval.
 //
 // Memory-map details (little-endian words, RAM base) live in memory.test.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
-import { Bus, MemoryAccessError } from '../emulator/memory.js';
+import { Cpu } from '../emulator/cpu.js';
+import { Bus } from '../emulator/memory.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 const E = 0x80001000; // end of new Bus(4096)
 const CUSTOM0 = 0x0b;
@@ -61,7 +62,8 @@ test('handlers registered on one Cpu do not leak into another', () => {
   const b = new Cpu(bus);
   putWord(bus, 0, 0x0000000b);
   a.register(CUSTOM0, () => {});
-  assert.throws(() => b.step(), IllegalInstructionError);
+  arm(b);
+  expectTrap(b, 2, 0);
   a.step();
 });
 
@@ -126,33 +128,20 @@ test('a handler never sees a non-zero x0 left over from an earlier instruction',
 
 // --- illegal instructions ---------------------------------------------------
 
-test('an all-zero word with no handlers throws IllegalInstructionError and changes no state', () => {
+test('an all-zero word with no handlers traps with cause 2 and mtval 0, and changes no state', () => {
   const { cpu } = setup();
   cpu.regs[1] = 42;
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof IllegalInstructionError);
-    assert.equal(e.name, 'IllegalInstructionError');
-    assert.ok(!(e instanceof MemoryAccessError));
-    assert.equal(e.pc, 0x80000000);
-    assert.equal(e.instruction, 0);
-    return true;
-  });
-  assert.strictEqual(cpu.pc, 0x80000000);
+  arm(cpu);
+  expectTrap(cpu, 2, 0);
   assert.equal(cpu.regs[1], 42);
 });
 
-test('the illegal-instruction error reports the unsigned word and the pc of that instruction', () => {
+test('an illegal instruction saves the address of that instruction in mepc', () => {
   const { bus, cpu } = setup();
   cpu.pc = 0x80000008;
   putWord(bus, 8, 0xffffffff);
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof IllegalInstructionError);
-    assert.strictEqual(e.pc, 0x80000008);
-    assert.strictEqual(e.instruction, 0xffffffff);
-    assert.match(e.message, /0x80000008/);
-    assert.match(e.message, /0xffffffff/);
-    return true;
-  });
+  arm(cpu);
+  expectTrap(cpu, 2, 0, { mepc: 0x80000008 });
 });
 
 test('opcodes 0x13 and 0x4B stay illegal when only 0x0B is registered, and the handler is not called', () => {
@@ -160,40 +149,26 @@ test('opcodes 0x13 and 0x4B stay illegal when only 0x0B is registered, and the h
     const { bus, cpu, calls, h } = setup();
     putWord(bus, 0, word);
     cpu.register(CUSTOM0, h);
-    assert.throws(() => cpu.step(), (e) => {
-      assert.ok(e instanceof IllegalInstructionError);
-      assert.equal(e.instruction, word);
-      return true;
-    });
+    arm(cpu);
+    expectTrap(cpu, 2, 0, { label: 'word ' + word.toString(16) });
     assert.equal(calls.length, 0);
-    assert.strictEqual(cpu.pc, 0x80000000);
   }
 });
 
 // --- fetch outside memory ---------------------------------------------------
 
-test('fetching from address 0 throws the bus error unchanged and leaves pc alone', () => {
+test('fetching from address 0 traps with fetch access fault 1, mepc and mtval 0', () => {
   const { cpu } = setup();
   cpu.pc = 0;
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof MemoryAccessError);
-    assert.equal(e.address, 0);
-    assert.equal(e.size, 4);
-    assert.equal(e.kind, 'load');
-    return true;
-  });
-  assert.strictEqual(cpu.pc, 0);
+  arm(cpu);
+  expectTrap(cpu, 1, 0, { mepc: 0 });
 });
 
-test('a fetch that straddles the end of RAM reports the pc as the error address', () => {
+test('a fetch that straddles the end of RAM traps with cause 1 and the pc as mtval', () => {
   const { cpu } = setup();
   cpu.pc = E - 2;
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof MemoryAccessError);
-    assert.equal(e.address, E - 2);
-    return true;
-  });
-  assert.strictEqual(cpu.pc, E - 2);
+  arm(cpu);
+  expectTrap(cpu, 1, E - 2, { mepc: E - 2 });
 });
 
 // --- register() -------------------------------------------------------------

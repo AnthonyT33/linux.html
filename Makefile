@@ -30,7 +30,7 @@ endif
 OUTPUTS := build linux.html
 
 # Not files: without this, a file named `test` or `clean` would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot riscv-tests
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot
 
 all: ## Build linux.html (not yet implemented)
 	@echo "make: building linux.html is not yet implemented (real build rules arrive in later milestones)" >&2; exit 1
@@ -53,11 +53,20 @@ qemu-boot: ## Boot that image in QEMU, log in, check the kernel version (needs q
 ref-boot: ## Build mini-rv32ima, boot its prebuilt Linux image to a shell, log the result
 	@$(RUN) tools/ref-boot.sh
 
-riscv-tests: ## Fetch, verify and build the rv32ui riscv-tests into build/riscv-tests
+# Interactive (-it): a human target, not for CI. For flags, run tools/node-boot.sh --trace=... in make shell.
+node-boot: ## Fetch the reference Image and boot it on our emulator (emulator/node-runner.js)
+	@$(RUN_IT) tools/node-boot.sh
+
+# Not -it: make test runs this, and CI has no TTY.
+ref-image: ## Fetch and verify the reference Image and make build/dts/ref.dtb (no gcc, no boot)
+	@$(RUN) tools/ref-image.sh
+
+riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
 
-# On the host this is two container runs, the riscv-tests build first.
-test: riscv-tests ## Run the tests (node --test)
+# On the host this is three container runs: the riscv-tests build and the
+# reference inputs first (the boot test needs them), then node --test.
+test: riscv-tests ref-image ## Run the tests (node --test)
 	@$(RUN) node --test
 
 size: ## Print per-component sizes, fail above the cap (not yet implemented)

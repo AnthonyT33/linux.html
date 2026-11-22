@@ -29,3 +29,20 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 | Already taken: out-of-range `regs[rd + 32]` read/write unifies load and store into one Bus call | about 20 B vs if/else | Relies on `regs` being exactly 32 entries and on no-throw typed-array writes (all engines with DecompressionStream). Costs 3 to 5% of step speed; revisit if the Bus gets a fast RAM path. The if/else version is the readable fallback. |
 | Shared `illegal(cpu, word)` helper | TAKEN in #18 (saved 8 B mangled, 14 compressed) | Third throw site made it pay. |
 | Compute `word >> 20` once | about 4 B mangled, about 0 after compression | Not worth it. |
+
+## Declined in #25 (CSRs)
+- Read-only as "implemented but not in the mask table" instead of CSR bits 11:10 (-8 B): breaks as soon as a read-only CSR (mconfigptr, the counters) becomes a table entry, since writes to it would be ignored instead of illegal.
+
+## Noted in #26 (traps)
+- The CPU fetch now calls `bus.go` directly, so the six Bus wrappers `load8` to `store32` are used only by tests (about 173 B mangled in memory.js, more than #26 added). Removing them means migrating the tests to `go`. Do it as a small slice when sizing the final build.
+- Known limit: a store or AMO-write fault at an address equal to pc would be reported as a fetch fault (cause 1). Not reachable until a device rejects stores at its own code address.
+
+## Declined in #27 (CLINT)
+- Dropping `& 8` on the msip term (-2 B): a stray msip value of 0x100 or more would set MEIP (bit 11), which the CPU takes as an external interrupt.
+
+## Declined in #31 (run and trace hooks)
+- A dedicated until-trap mode (step returns the cause, `run` takes a third argument): +20 B, and it changes `step()`'s return value. The hook-plus-callback recipe does the same at 0 B.
+- `f(word, pc)` with a fetch inside `run`: +40 B plus a guard for a fetch fault at a bad pc. The consumer does `disasm(cpu.bus.go(cpu.pc, 4), cpu.pc)` itself.
+- Reusing the catch's `e` for the hook's cause (-3 B mangled, +1 B gzip): changes `step()` beyond the hook call.
+- One loop with `f?.()` (about -25 B): a test per instruction on the hot path.
+- Known limit: a negative or fractional `n` hangs `run`; callers pass a non-negative integer or Infinity.

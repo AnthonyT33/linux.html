@@ -26,13 +26,24 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot riscv-tests; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
-# --- test runs the real tests and they pass ----------------------------------
-if inside test > "$T/test" 2>&1 && grep -q 'fail 0' "$T/test" && ! grep -q 'tests 0' "$T/test"; then ok "make test passes with real tests"
-else bad "make test passes with real tests"; fi
+# --- test makes the reference inputs itself, with no gcc, and runs the boot test ----------
+# The zip and the three sources may stay cached (no network needed then); Image, the built emulator and the DTB are removed.
+# A gcc that fails proves the recipe never builds mini-rv32ima, and the saved .dts proves the DTB step leaves the committed file as it was.
+mkdir "$T/nogcc"
+printf '#!/bin/sh\nexit 1\n' > "$T/nogcc/gcc"
+chmod +x "$T/nogcc/gcc"
+rm -rf build/ref/mini-rv32ima build/dts; mkdir -p build/ref; echo stale > build/ref/Image  # a stale Image must be re-derived from the verified zip
+cp docs/notes/ref-machine.dts "$T/ref-machine.dts"
+if (PATH="$T/nogcc:$PATH"; inside test) > "$T/test" 2>&1 && grep -q 'fail 0' "$T/test" && ! grep -q 'tests 0' "$T/test"; then ok "make test passes with real tests and no gcc"
+else bad "make test passes with real tests and no gcc"; fi
+grep -q 'steps to login:' "$T/test" && ok "make test ran the boot test (its diagnostic is in the output)" || bad "make test ran the boot test (its diagnostic is in the output)"
+[ -f build/ref/Image ] && ok "make test left build/ref/Image" || bad "make test left build/ref/Image"
+[ -f build/dts/ref.dtb ] && ok "make test left build/dts/ref.dtb" || bad "make test left build/dts/ref.dtb"
+cmp -s docs/notes/ref-machine.dts "$T/ref-machine.dts" && ok "make test leaves docs/notes/ref-machine.dts byte-identical" || bad "make test leaves docs/notes/ref-machine.dts byte-identical"
 
 # --- size and the default target refuse clearly ------------------------------
 for t in size ""; do
@@ -73,18 +84,33 @@ onhost ref-boot > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/ref-boot.sh"*) ok "host ref-boot: runs tools/ref-boot.sh";; *) bad "host ref-boot: runs tools/ref-boot.sh (got: $log)";; esac
 
+# node-boot is a human target: interactive (-it), and it runs the runner script, not a bare make recipe.
+rm -f "$T/docker.log"
+onhost node-boot > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"-it"*"linuxhtml-tools tools/node-boot.sh"*) ok "host node-boot: interactive, runs tools/node-boot.sh";; *) bad "host node-boot: interactive, runs tools/node-boot.sh (got: $log)";; esac
+
 # riscv-tests downloads into build/ in the repo too, so it needs no extra volume either.
 rm -f "$T/docker.log"
 onhost riscv-tests > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/riscv-tests.sh"*) ok "host riscv-tests: runs tools/riscv-tests.sh";; *) bad "host riscv-tests: runs tools/riscv-tests.sh (got: $log)";; esac
 
-# make test builds the riscv-tests first: the two container runs happen in that order.
+# ref-image runs in the container like the other fetch targets, and not with -it: CI has no TTY, so `docker run -it` fails there.
+rm -f "$T/docker.log"
+onhost ref-image > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"linuxhtml-tools tools/ref-image.sh"*) ok "host ref-image: runs tools/ref-image.sh";; *) bad "host ref-image: runs tools/ref-image.sh (got: $log)";; esac
+case "$log" in *"tools/ref-image.sh"*" -it "*|*" -it "*"tools/ref-image.sh"*) bad "host ref-image: is not interactive (got: $log)";; *"tools/ref-image.sh"*) ok "host ref-image: is not interactive";; *) bad "host ref-image: is not interactive (no run logged)";; esac
+
+# make test builds the riscv-tests and makes the reference inputs first: those container runs happen before node --test.
 rm -f "$T/docker.log"
 onhost test > /dev/null 2>&1
-build_line="$(grep -n 'tools/riscv-tests.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
 test_line="$(grep -n 'node --test' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
-{ [ -n "$build_line" ] && [ -n "$test_line" ] && [ "$build_line" -lt "$test_line" ]; } && ok "host test: tools/riscv-tests.sh runs before node --test" || bad "host test: tools/riscv-tests.sh runs before node --test (build line '$build_line', test line '$test_line')"
+for script in riscv-tests ref-image; do
+  build_line="$(grep -n "tools/$script.sh" "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+  { [ -n "$build_line" ] && [ -n "$test_line" ] && [ "$build_line" -lt "$test_line" ]; } && ok "host test: tools/$script.sh runs before node --test" || bad "host test: tools/$script.sh runs before node --test (build line '$build_line', test line '$test_line')"
+done
 
 rm -f "$T/docker.log"
 onhost help > /dev/null 2>&1

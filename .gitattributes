@@ -12,3 +12,6 @@ Makefile     text eol=lf
 # A CRLF checkout would put a carriage return into the pinned commits (so into URLs) and the checksum paths.
 PINS         text eol=lf
 SHA256SUMS   text eol=lf
+# The disassembler sample is assembled in the container and the golden table is split on newlines by the tests; a CRLF checkout would put a carriage return in every row.
+*.s          text eol=lf
+tests/disasm-golden.txt text eol=lf

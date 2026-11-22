@@ -36,9 +36,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
+import { Cpu } from '../emulator/cpu.js';
 import { Bus, RAM_BASE, hex } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 // --- encoders: build instruction words so each case reads like assembly ------
 
@@ -75,6 +76,7 @@ function setup(word, { pc = RAM_BASE, regs = {} } = {}) {
   putWord(bus, pc - RAM_BASE, word);
   for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
   for (const n in regs) cpu.regs[n] = regs[n];
+  arm(cpu);
   return { bus, cpu, before: Int32Array.from(cpu.regs) };
 }
 
@@ -90,18 +92,10 @@ function check(word, want, { rd = 1, regs, pc = RAM_BASE } = {}) {
   assert.strictEqual(cpu.pc, pc + 4, label + ' pc');
 }
 
-// An illegal encoding must raise before touching anything.
+// An illegal encoding must trap (cause 2, mtval 0) before touching anything.
 function checkIllegal(word, { pc = RAM_BASE, regs } = {}) {
-  const { cpu, before } = setup(word, { pc, regs });
-  const label = hex(word);
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof IllegalInstructionError, label + ' error type');
-    assert.strictEqual(e.pc, pc, label + ' error pc');
-    assert.strictEqual(e.instruction, word, label + ' error word');
-    return true;
-  }, label + ' should be illegal');
-  assert.deepEqual(cpu.regs, before, label + ' registers changed');
-  assert.strictEqual(cpu.pc, pc, label + ' pc moved');
+  const { cpu } = setup(word, { pc, regs });
+  expectTrap(cpu, 2, 0, { label: hex(word) });
 }
 
 // --- encoder anchor ----------------------------------------------------------
@@ -299,9 +293,8 @@ test('x0 reads as 0 for the next instruction even after an instruction aimed a w
 
 // --- illegal encodings ------------------------------------------------------
 
-test('OP rejects funct7 values RV32I leaves undefined, including M-extension funct7 0x01', () => {
+test('OP rejects funct7 values RV32I leaves undefined', () => {
   const rows = [ // [funct3, funct7]
-    [ADD, 0x01], [AND, 0x01], // mul, remu
     [SLL, 0x20], [SLT, 0x20], [SLTU, 0x20], [XOR, 0x20], [OR, 0x20], [AND, 0x20], // 0x20 is only for sub and sra
     [ADD, 0x40], // bit 31 set: the word must still be reported unsigned
     [ADD, 0x21],
@@ -312,7 +305,7 @@ test('OP rejects funct7 values RV32I leaves undefined, including M-extension fun
 });
 
 test('an illegal OP word leaves a pre-set rd, every other register and pc unchanged', () => {
-  checkIllegal(0x023100b3, { regs: { 1: 0x5a5a5a5a, 2: 6, 3: 7 } }); // mul x1,x2,x3
+  checkIllegal(0x423100b3, { regs: { 1: 0x5a5a5a5a, 2: 6, 3: 7 } }); // funct7 0x21, a mul with bit 30 set
 });
 
 test('OP-IMM shifts reject funct7 values other than 0 (and 0x20 for right shifts)', () => {

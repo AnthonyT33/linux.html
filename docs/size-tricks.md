@@ -66,6 +66,84 @@ ECALL (0x00000073) and EBREAK (0x00100073) differ only in word bit 20. `word >> 
 ### Measure compressed size too
 Joining two handlers saved 2 bytes minified but cost 6 bytes gzipped, because the repeated `register(...)` text compresses well. The final container format decides which measure wins. (#19)
 
+### A built-in as a table entry
+`Math.imul` is the MUL entry of the ALU table itself, with no wrapper arrow function. Saves 12 B over `(a,b)=>Math.imul(a,b)`. (`emulator/rv32i.js`, #23)
+
+### The exact high word from a double
+MULH, MULHSU and MULHU need bits 32 to 63 of a 64-bit product, which a double cannot hold. `Math.round((a*b - (Math.imul(a,b)>>>0)) / 2**32)` subtracts the exact low word first: the rounding error is under 2^-21, so rounding gives the exact answer. No BigInt (an allocation per call, larger). One helper serves all three ops. (#23)
+
+### A wrapper that makes an operation unsigned
+`op => (a,b) => op(a>>>0, b>>>0)` builds MULHU, DIVU and REMU from MULH, DIV and REM. Saves 35 B over three hand-written unsigned variants. (#23)
+
+### Let the register store truncate and wrap
+The registers are an `Int32Array`, so storing a double applies ToInt32: division truncates toward zero and `0x80000000 / -1` wraps to `0x80000000` with no overflow check and no `| 0` (which would cost 4 B). (#23)
+
+### One comparison folds in the new legality rule
+`funct7 > !!isOp` accepts funct7 0x01 for OP only; the table index comes from the opcode and funct7 bits. Saves 5 B over a separate "is M" flag. Declaring the helpers in the same `const` as the table saved 6 B more. Total for the eight M instructions: 179 B minified. (#23)
+
+### Atomic ops from the same ALU table
+The nine AMO operations need no code of their own: ADD, XOR, OR and AND are the existing entries, and MIN, MAX, MINU, MAXU are the SLT and SLTU entries plus one flip bit that picks which operand to keep. A packed constant `0x33227640 >> funct5 & 15` holds the table index for all nine ops, so there is no switch. (#24)
+
+### "No reservation" is an unset property
+The LR/SC reservation lives in `cpu.r`. A fresh CPU has it `undefined`, which never equals an address, so the constructor does not change and "no reservation" needs no code. SC writes its result and clears the reservation in one assignment (`cpu.r = cpu.r !== a || bus.go(a, 4, b)`, where `true` stores as 1 and `undefined` as 0). Cost: it relies on a RAM store returning nothing. (#24)
+
+### Spare parameters as local variables
+Handlers take trailing default parameters instead of `const` locals: `(cpu, word, regs = cpu.regs, bus = cpu.bus, funct5 = word >>> 27, a = regs[word >> 15 & 31], ...) =>`. That drops `{`, `const`, `;` and `}` and makes the body one expression; later defaults can use earlier ones. It is safe only because `step()` always calls a handler with exactly two arguments, so a third argument from any caller would silently replace a local. The AMO handler saved 18 B this way (and 10 B more by being registered inline instead of as a named `const`), then `arith`, `memory` and `jump` saved 9, 9 and 15 B. (#24)
+
+### Legality as the first arm of the result ternary
+`X && illegal(cpu, word); regs[rd] = V` becomes `regs[rd] = X ? illegal(cpu, word) : V`. `?:` binds looser than `||` and `&&`, so a bare chain of tests needs no parentheses, and because `illegal` throws, neither the store nor anything on the right (Bus calls included) runs. Saves the `&&`, the `;` and the repeated statement, 11 B in the AMO handler. Cost: comments sit between ternary arms. In `jump` an `if/else if` became a chained ternary. (#24)
+
+### The legal funct5 set in one test
+`funct5 > 3 && funct5 & 3` rejects every reserved AMO encoding: only 0 to 3 and the values with both low bits clear are legal. (#24) Total for the A extension: 259 B minified.
+
+### The CSR file is a typed array indexed by CSR number
+`cpu.c = new Int32Array(4096)` needs no mapping from CSR number to storage, and `misa`'s reset value is one indexed assignment. Which CSRs exist is one object keyed by number whose values are the write masks, so "implemented" and "write mask" are the same lookup. (#25)
+
+### WARL for every CSR in one expression
+`old ^ change & mask` stores the new value only in the bits the mask allows and leaves every other bit alone, for every CSR. `change` is the bits an op flips (RW `src ^ old`, RS `src & ~old`, RC `old & src`); it is 4 B shorter than `old & ~mask | new & mask` and reads the mask once. A read-only CSR has no mask entry, so `& undefined` is 0 and it stores itself. (#25)
+
+### Read-only from the CSR number, "no write" from the field
+Bits 11:10 of a CSR number are 3 for the read-only ones, so `n > 3071` replaces a per-CSR flag. Whether an instruction writes is decided from the rs1 *field* (and CSRRW), not the register value, so `csrr` needs no special case. Total for Zicsr and the CSR file: 276 B minified. (#25)
+
+### A trap is a thrown number, caught once
+Handlers already throw before writing, so a trap needs no return codes: `illegal` throws the cause number, ECALL throws `8 + p`, and one `catch` in `step()` is the only trap-entry code. Bus faults arrive as `MemoryAccessError` and are recognised by `e.kind` (no import, about 35 B less than `instanceof`). An unregistered opcode is `throw 2`. Anything else rethrows, so host bugs are never hidden as guest traps. (`emulator/cpu.js`, #26)
+
+### One mtval write for every cause
+`mtval = e.address`: for a thrown number the property is `undefined`, which an `Int32Array` store turns into 0, so illegal instructions, ECALL and EBREAK need no case. A fetch fault is the memory fault whose address equals pc. (#26)
+
+### Interrupts through the same door
+The interrupt check is a `throw` of the cause at the start of `step()`, so it reuses trap entry (about 70 B instead of a second routine). "No reservation" after a trap is `cpu.r = c`, any non-number, shorter than a dedicated sentinel. (#26)
+
+### MRET reuses the jump rule, MPP by XOR
+MRET sets `pc = mepc - 4` like every jump. MPP only holds 0 or 3, so a CSR write to mstatus is fixed by XOR-ing bit 11 with `(v >> 1 ^ v) & 2048` inside the store expression, 4 B less than a separate step. Total for traps, interrupts and U-mode: 126 B minified. (#26)
+
+### A device as one expression
+The CLINT (`emulator/clint.js`, 150 B minified) keeps its registers in a plain object keyed by `offset % 3` (offsets 0, 0x4000, 0x4004 become 0, 1, 2), so a store needs no decode and an unwritten mtimecmp sums to NaN, which never fires, with no reset code. mtime is one double, so a tick has no carry and the Bus's own mask turns it into two words (`t` and `t / 2**32`). A store recomputes by calling `tick(0)`, and the device writes mip in one assignment. The cost is that out-of-spec stores alias a register (documented in the header). Using a method for `store` rather than an arrow keeps it returning nothing, which SC.W needs. (#27)
+
+### The UART is two methods and one kept register
+The UART (`emulator/uart.js`, 105 B minified) holds no register file: only LCR is kept, as a third factory parameter (closure state for free, about 11 B less than a body with `let`). The host owns both directions: output is one callback, input is the host's own array. An empty `shift()` gives undefined, which the Bus mask turns into 0, and the data-ready bit is `0 in rx` (4 B shorter than `rx.length > 0`; valid because the host only pushes and the device only shifts, so `rx` has no holes). A THR store is dropped while the divisor latch is open by one test, `offset | lcr & 128`. No interrupt line, so no IER or IIR state: the guest polls. Cost: wider-than-byte and out-of-range accesses are unspecified (documented in the header). (#28)
+
+### Two exact values as chained subtractions
+The syscon (`emulator/syscon.js`, 73 B minified) has no state: `load(){}` returns undefined, which the Bus mask turns into 0 (also exactly what regmap's read-before-write needs), and the raw stored value is the reason, so the device carries no strings or exit codes. The two-value match is `v - 0x5555 && v - 0x7777 || stop(v)`: a difference is 0 only on an exact match, and `a && b || call` is 1 B shorter than `v == a | v == b && call` (74 B). The same `x || call` shape is in the UART's THR test. No offset or width decode: Linux makes one 32-bit store at offset 0, and an `sb` can never match. (#29)
+
+### A disassembler is one table and one template language
+`emulator/disasm.js` is 1,337 B minified (898 B gzipped). It was estimated at ~1,050 B; the overrun came from the per-family special cases (AMO names and suffixes, the exact SYSTEM words, CSR immediate forms, OP-IMM's `i`). What kept it there:
+- One string table with a `|`-separated entry per `opcode >> 2`: operand template first, then the names in key order. A reserved encoding is an empty or missing name slot, so it prints `.word` with no legality code.
+- Bit 5 of the opcode is flipped by `op ^ 35` before indexing, so the 21 entries pack with no gaps; a word whose low bits are not 11 gives a fractional index and finds nothing (about -12 B together).
+- Templates use digits 0-9 for operands, expanded by one `replace` (-28 B against letters).
+- Names built from names: OP-IMM is OP's list plus `i` (`sltu` to `sltiu` by `/u?$/`), CSR immediates add `i`, AMO is `amo` + name + `.w` + suffix. CSR names live in the register string without their leading `m`.
+- One hex formatter and one `word >> 20` for every immediate; FENCE sets from one `[4, 8].map`.
+- Locals as spare default parameters (as in `rv32i.js`), so the function is one expression. Cost: calling it with a third argument corrupts decoding (`words.map(disasm)` is wrong); callers pass exactly `(word, pc)`.
+Tried and rejected: template literal with newline separators (+20 B, terser escapes them), a separate OP-IMM name list (+30), generated register names, regex or `indexOf` CSR lookup, `m` stored in the CSR strings (+2 to +3). Cut-first if the inspector budget ever needs it: CSR names (about 100 B), which then print as hex. (#30)
+
+### Tracing for 88 B: two loops, one hook, no stop mode
+`cpu.run(n, f)` and the trap hook `cpu.t(cause, pc)` grew `cpu.js` by 88 B minified (653 to 741; 39 B gzipped). (#31)
+- Two loops chosen once per batch: `if (f) while (n-- && !f()) this.step(); else while (n--) this.step();`. The fast loop is the old caller loop moved inside `run`, with no per-instruction test, so the 2% hot-loop rule holds. One loop with `f?.()` would be about 25 B smaller but puts a test in every step.
+- Run-until-trap has no code of its own: the hook sets a flag and the trace callback returns it (0 B). A dedicated mode or a `step()` return value would cost about 20 B and change `step()`.
+- `n--` as the counter: `Infinity - 1` is `Infinity`, so `run(Infinity, f)` runs until stopped for free. Cost: a negative or fractional `n` never ends.
+- The hook is an unset property called with `?.`, so no constructor change; it reads the cause back from the CSR array, so no extra local.
+- `f` gets no arguments; the consumer holds the cpu (-4 B against `f(cpu)`).
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Fetch, verify and build the official rv32ui riscv-tests (issue #20). Runs
-# INSIDE the toolchain container; use `make riscv-tests`.
+# Fetch, verify and build the official rv32ui, rv32um, rv32ua and rv32mi
+# riscv-tests (issues #20, #23, #24, #26). Runs INSIDE the toolchain container; use
+# `make riscv-tests`.
 #
 # Nothing downloaded is committed: sources go to build/riscv-tests/src/
 # (git-ignored), one file at a time from the commits in tools/riscv-tests/PINS.
@@ -46,23 +47,26 @@ fi
 echo "verified: riscv-tests $RVT_COMMIT, env $RVT_ENV_COMMIT ($(grep -c . "$SUMS") files)"
 [ -z "${RVT_FETCH_ONLY:-}" ] || exit 0
 
-# The test names follow `rv32ui_sc_tests = \` in the Makefrag: tab-indented,
-# several per line, each line but the last ending in a backslash.
-names="$(awk '
-  /^rv32ui_sc_tests[ \t]*=/ { on = 1 }
-  on { l = $0; sub(/^rv32ui_sc_tests[ \t]*=/, "", l); more = (l ~ /\\[ \t]*$/)
-       gsub(/\\/, " ", l); print l; if (!more) exit }
-' "$SRC/isa/rv32ui/Makefrag")"
-[ -n "$(echo $names)" ] || { echo "riscv-tests.sh: no rv32ui_sc_tests names in the Makefrag" >&2; exit 1; }
+# Upstream's flags (isa/Makefile), except -march: rv32ima_zicsr_zifencei
+# instead of rv32g makes the assembler reject any F/D/C instruction at build
+# time. rv32ui and rv32um have no A ops, so one -march serves all four suites.
+for s in rv32ui rv32um rv32ua rv32mi; do
+  # The test names follow `<suite>_sc_tests = \` in the suite's Makefrag:
+  # tab-indented, several per line, each line but the last ending in a backslash.
+  names="$(awk -v v="^${s}_sc_tests[ \t]*=" '
+    $0 ~ v { on = 1 }
+    on { l = $0; sub(v, "", l); more = (l ~ /\\[ \t]*$/)
+         gsub(/\\/, " ", l); print l; if (!more) exit }
+  ' "$SRC/isa/$s/Makefrag")"
+  [ -n "$(echo $names)" ] || { echo "riscv-tests.sh: no ${s}_sc_tests names in the Makefrag" >&2; exit 1; }
 
-# Upstream's flags (isa/Makefile), except -march: rv32i_zicsr_zifencei instead
-# of rv32g makes the assembler reject any M/A/F/D/C instruction at build time.
-n=0
-for t in $names; do
-  riscv32-buildroot-linux-uclibc-gcc -march=rv32i_zicsr_zifencei -mabi=ilp32 \
-    -static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles \
-    -I "$SRC/env/p" -I "$SRC/isa/macros/scalar" -T "$SRC/env/p/link.ld" \
-    "$SRC/isa/rv32ui/$t.S" -o "$DIR/rv32ui-p-$t"
-  n=$((n + 1))
+  n=0
+  for t in $names; do
+    riscv32-buildroot-linux-uclibc-gcc -march=rv32ima_zicsr_zifencei -mabi=ilp32 \
+      -static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles \
+      -I "$SRC/env/p" -I "$SRC/isa/macros/scalar" -T "$SRC/env/p/link.ld" \
+      "$SRC/isa/$s/$t.S" -o "$DIR/$s-p-$t"
+    n=$((n + 1))
+  done
+  echo "built $n $s-p tests into $DIR"
 done
-echo "built $n rv32ui-p tests into $DIR"

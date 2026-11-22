@@ -5,6 +5,7 @@
 //
 //   0x10000000 .. +0x100      UART   (device, added with addDevice)
 //   0x11000000 .. +0x10000    CLINT  (device, added with addDevice)
+//   0x11100000 .. +0x1000     syscon (device, added with addDevice)
 //   0x80000000 .. +RAM size   RAM    (plain little-endian bytes)
 //   everything else           nothing there: the access throws
 //
@@ -17,7 +18,7 @@
 export const RAM_BASE = 0x80000000;
 export const DEFAULT_RAM_SIZE = 0x4000000; // 64 MiB, like the reference machine
 
-/** '0x' plus 8 lowercase hex digits; shared with cpu.js for error messages. */
+/** '0x' plus 8 lowercase hex digits, for error messages. */
 export const hex = n => '0x' + (n >>> 0).toString(16).padStart(8, '0');
 
 /** Thrown when an access is not wholly inside RAM or inside one device. */
@@ -34,9 +35,11 @@ export class MemoryAccessError extends Error {
 }
 
 // Keep the low `size` bytes as an unsigned Number. For size 4 the mask is
-// 2**32-1, which `&` sees as -1: the result is the int32 form, and `>>> 0`
-// turns it back into the unsigned form the API promises.
-const mask = (value, size) => (value & 2 ** (8 * size) - 1) >>> 0;
+// 0xffffffff, which `&` sees as -1: the result is the int32 form, and `>>> 0`
+// turns it back into the unsigned form the API promises. The mask is a shift
+// of -1, not `2 ** (8 * size) - 1`: `**` is a floating-point pow on the hottest
+// path and cost half the boot time (2.2x slower, measured in #34).
+const mask = (value, size) => (value & -1 >>> 32 - 8 * size) >>> 0;
 
 export class Bus {
   constructor(ramSize = DEFAULT_RAM_SIZE) {
@@ -58,7 +61,8 @@ export class Bus {
   store16(addr, value) { this.go(addr, 2, value); }
   store32(addr, value) { this.go(addr, 4, value); }
 
-  /** Map [base, base + size) to a device with load(offset, size) and store(offset, size, value). */
+  /** Map [base, base + size) to a device with load(offset, size) and store(offset, size, value).
+   store() must return undefined: SC.W keeps a store's result (see rv32i.js). */
   addDevice(base, size, device) {
     base >>>= 0;
     // Half-open ranges, so a device that ends where another begins is fine.
@@ -69,7 +73,8 @@ export class Bus {
   // The one place every access goes through: a load when value is undefined,
   // otherwise a store. All `size` bytes must fit in one region, and the
   // check comes before any call, so a rejected store writes nothing.
-  // rv32i.js calls this directly for loads and stores, passing the width.
+  // cpu.js (the fetch) and rv32i.js (loads and stores) call this directly,
+  // passing the width.
   go(addr, size, value) {
     addr >>>= 0; // registers are signed int32; the bus works in unsigned addresses
     for (const [base, end, device] of this.regions) if (addr >= base && addr + size <= end)

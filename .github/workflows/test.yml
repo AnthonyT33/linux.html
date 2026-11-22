@@ -15,19 +15,29 @@
 #    SHA256SUMS manifest (it changes whenever a pin changes). A restored cache
 #    is untrusted: tools/riscv-tests.sh runs sha256sum -c before every build,
 #    and the ELFs are rebuilt on every run.
-# 3. setup-buildx creates a buildx builder, because the default docker driver
+# 3. A second actions/cache restores build/ref (the reference kernel zip and
+#    the mini-rv32ima sources), keyed on tools/ref/SHA256SUMS. It is untrusted
+#    too: make test runs tools/ref-image.sh, which checks every file with
+#    sha256sum -c and unzips Image from the verified zip on every run, so a
+#    tampered zip stops make before node --test and a tampered Image is
+#    overwritten. build/dts is not cached; ref.dtb is rebuilt from the verified
+#    header in under a second. Two cache steps, not one, so a change to one
+#    manifest does not evict the other cache.
+# 4. setup-buildx creates a buildx builder, because the default docker driver
 #    cannot export the GitHub Actions (gha) layer cache.
-# 4. build-push builds the Dockerfile with the gha layer cache. The cache is
+# 5. build-push builds the Dockerfile with the gha layer cache. The cache is
 #    per layer, so the slow Buildroot toolchain layer survives edits to later
 #    Dockerfile lines. context is "." so the action uses this checkout (and
 #    .dockerignore) instead of fetching the repo again by Git URL. load puts
 #    the image in the runner's daemon for docker run; nothing is pushed.
-# 5. The test step is the documented in-container form, so it does not depend
+# 6. The test step is the documented in-container form, so it does not depend
 #    on the runner's own make. LHTML_IN_CONTAINER=1 also makes the riscv-tests
-#    suite fail, not skip, if its ELFs are missing.
+#    suite and the boot test fail, not skip, if their inputs are missing.
 #
 # timeout-minutes 180 is an assumption that a cold Buildroot build fits; a
 # timeout during a cold build saves no layer cache, so raise it if needed.
+# The boot test takes 6.7 s locally and an estimated 10 to 30 s here (its own
+# guard is 2e9 steps and 10 minutes); over 120 s means a follow-up issue.
 # Every action is pinned to a commit SHA, with its release tag in a comment.
 #
 # tests/ci-workflow.test.mjs checks this file with a small YAML-subset reader:
@@ -54,6 +64,11 @@ jobs:
         with:
           path: build/riscv-tests
           key: riscv-tests-${{ hashFiles('tools/riscv-tests/SHA256SUMS') }}
+      - name: Restore the reference image download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ref
+          key: ref-${{ hashFiles('tools/ref/SHA256SUMS') }}
       - name: Set up buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the toolchain image

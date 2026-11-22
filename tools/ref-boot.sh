@@ -8,6 +8,7 @@
 # next run downloads it again. We do not modify mini-rv32ima; we build it as
 # its own Makefile does (gcc -O2) and run the image with `-f`.
 # Overrides, used by tests/ref-pins-test.sh: REF_DIR, REF_SUMS, REF_FETCH_ONLY.
+# REF_NO_BOOT (set by tools/ref-image.sh and its tests) stops after the unzip: no gcc, no boot.
 set -eu
 cd "$(dirname "$0")/.."
 . tools/ref/PINS
@@ -37,6 +38,7 @@ echo "verified: emulator commit $REF_EMU_COMMIT, image $REF_IMAGE_ZIP"
 cd "$DIR"
 unzip -oq "$REF_IMAGE_ZIP"
 echo "Image sha256: $(sha256sum Image | cut -d' ' -f1) ($(stat -c %s Image) bytes)"
+[ -z "${REF_NO_BOOT:-}" ] || exit 0
 gcc -O2 -Wall -o mini-rv32ima mini-rv32ima.c
 cd - > /dev/null
 REF_DIR="$DIR" exec node tools/ref-boot.mjs

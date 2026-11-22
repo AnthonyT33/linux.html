@@ -2,8 +2,8 @@
 //
 // The workflow can only be run on GitHub, so this file reads it with a small
 // YAML-subset reader and applies one rule per property that matters (T trigger,
-// B image build, K cache, M test step, O order, P pinning, S secrets, W token,
-// G no commits, L timeout). Each rule is proved to bite by the table test below.
+// B image build, K riscv-tests cache, R reference-image cache, M test step, O order,
+// P pinning, S secrets, W token, G no commits, L timeout). Each rule is proved to bite by the table test below.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -143,6 +143,15 @@ function check(doc, text) {
   });
   if (!cacheOk) failed.add('K');
 
+  const refCacheOk = uses('actions/cache@').some((s) => {
+    const w = s.with ?? {};
+    const paths = String(w.path ?? '').split('\n').map((p) => p.trim());
+    const key = String(w.key ?? '');
+    return (paths.includes('build/ref') || paths.includes('build/ref/')) &&
+      key.includes('hashFiles(') && key.includes('tools/ref/SHA256SUMS');
+  });
+  if (!refCacheOk) failed.add('R');
+
   let hasCoe = false;
   walk(doc, (k) => { if (k === 'continue-on-error') hasCoe = true; });
   if (!testStep || /\|\||set \+e/.test(testStep.run) || hasCoe) failed.add('M');
@@ -150,10 +159,12 @@ function check(doc, text) {
   const at = (p) => steps.findIndex((s) => typeof s.uses === 'string' && s.uses.startsWith(p));
   const pos = {
     checkout: at('actions/checkout@'), buildx: at('docker/setup-buildx-action@'),
-    build: at('docker/build-push-action@'), cache: at('actions/cache@'), test: steps.indexOf(testStep),
+    build: at('docker/build-push-action@'), test: steps.indexOf(testStep),
   };
-  const before = [['checkout', 'buildx'], ['buildx', 'build'], ['build', 'test'], ['checkout', 'cache'], ['cache', 'test']];
-  if (before.some(([a, b]) => pos[a] >= 0 && pos[b] >= 0 && pos[a] > pos[b])) failed.add('O');
+  const before = [['checkout', 'buildx'], ['buildx', 'build'], ['build', 'test']];
+  const caches = steps.flatMap((s, i) => (typeof s.uses === 'string' && s.uses.startsWith('actions/cache@') ? [i] : []));
+  if (before.some(([a, b]) => pos[a] >= 0 && pos[b] >= 0 && pos[a] > pos[b]) ||
+      caches.some((c) => (pos.checkout >= 0 && pos.checkout > c) || (pos.test >= 0 && c > pos.test))) failed.add('O');
 
   const pin = /^[\w.-]+\/[\w./-]+@([0-9a-f]{40}|v\d+\.\d+\.\d+)$/;
   if (collect(doc, 'uses').some((u) => typeof u !== 'string' || !pin.test(u)) ||
@@ -183,6 +194,11 @@ const STEP = {
           path: build/riscv-tests
           key: riscv-tests-\${{ hashFiles('tools/riscv-tests/SHA256SUMS') }}
 `,
+  refcache: `      - uses: actions/cache@${hex('b')} # v4.2.0
+        with:
+          path: build/ref
+          key: ref-\${{ hashFiles('tools/ref/SHA256SUMS') }}
+`,
   buildx: `      - uses: docker/setup-buildx-action@${hex('c')} # v3.8.0
 `,
   build: `      - uses: docker/build-push-action@${hex('d')} # v6.13.0
@@ -196,7 +212,7 @@ const STEP = {
   test: `      - run: docker run --rm -e LHTML_IN_CONTAINER=1 -v "$PWD":/work -w /work linuxhtml-tools make test
 `,
 };
-const ORDER = ['checkout', 'cache', 'buildx', 'build', 'test'];
+const ORDER = ['checkout', 'cache', 'refcache', 'buildx', 'build', 'test'];
 const workflow = (order = ORDER) => `# subset: block maps and lists, plain and quoted scalars, | blocks
 name: test
 on:
@@ -218,6 +234,7 @@ function edit(from, to) {
   return GOOD.replace(from, to);
 }
 const without = (from) => edit(from, '');
+const keyLine = (prefix) => new RegExp(`key: ${prefix}-.*\\n`).exec(GOOD)[0];
 
 test('the YAML-subset reader turns every supported construct into the expected object', () => {
   const text = [
@@ -293,11 +310,16 @@ const ROWS = {
   B5: edit('tags: linuxhtml-tools', 'tags: foo'),
   K1: edit('path: build/riscv-tests', 'path: build'),
   K2: edit(/key: .*\n/.exec(GOOD)[0], 'key: rvt\n'),
+  R1: edit('path: build/ref', 'path: build'),
+  R2: edit("hashFiles('tools/ref/SHA256SUMS')", "hashFiles('tools/riscv-tests/SHA256SUMS')"),
+  R3: edit("key: ref-${{ hashFiles('tools/ref/SHA256SUMS') }}", 'key: ref-tools/ref/SHA256SUMS'),
+  R4: GOOD.replace(keyLine('riscv-tests'), () => '\0').replace(keyLine('ref'), () => keyLine('riscv-tests')).replace('\0', () => keyLine('ref')),
   M1: edit('make test\n', 'make test || true\n'),
   M2: GOOD + '        continue-on-error: true\n',
   M3: edit('make test\n', 'make tests\n'),
-  O1: workflow(['checkout', 'cache', 'buildx', 'test', 'build']),
-  O2: workflow(['cache', 'checkout', 'buildx', 'build', 'test']),
+  O1: workflow(['checkout', 'cache', 'refcache', 'buildx', 'test', 'build']),
+  O2: workflow(['cache', 'checkout', 'refcache', 'buildx', 'build', 'test']),
+  O3: workflow(['checkout', 'cache', 'buildx', 'build', 'test', 'refcache']),
   P1: edit(`actions/checkout@${hex('a')} # v4.2.2`, 'actions/checkout@v4'),
   P2: edit(`actions/cache@${hex('b')} # v4.2.0`, 'actions/cache@main'),
   P3: edit('runs-on: ubuntu-24.04', 'runs-on: ubuntu-latest'),
@@ -308,8 +330,11 @@ const ROWS = {
   L1: without('    timeout-minutes: 180\n'),
 };
 
+// Swapping the two keys breaks both caches at once, so R4 is the one row that expects two ids.
+const EXPECTED = { R4: ['K', 'R'] };
+
 for (const [id, text] of Object.entries(ROWS)) {
   test(`rule ${id} alone fails when the workflow is edited to break it`, () => {
-    assert.deepStrictEqual(check(parse(text), text), [id[0]]);
+    assert.deepStrictEqual(check(parse(text), text), EXPECTED[id] ?? [id[0]]);
   });
 }

@@ -26,9 +26,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
-import { Bus, MemoryAccessError, RAM_BASE, hex } from '../emulator/memory.js';
+import { Cpu } from '../emulator/cpu.js';
+import { Bus, RAM_BASE, hex } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 // --- encoders ---------------------------------------------------------------
 
@@ -70,6 +71,7 @@ function setup(words, { regs = {} } = {}) {
   [].concat(words).forEach((word, i) => putWord(bus, 0x400 + 4 * i, word));
   for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
   for (const n in regs) cpu.regs[n] = regs[n];
+  arm(cpu);
   return { bus, cpu, before: Int32Array.from(cpu.regs) };
 }
 
@@ -101,21 +103,12 @@ function pair(first, second, rows) {
   }
 }
 
-// A step that must throw `type` carrying `fields`, and then leave every
-// register and pc as it was.
-function fails(word, type, fields, { regs } = {}) {
-  const { cpu, before } = setup(word, { regs });
-  const label = hex(word);
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof type, label + ' error type, got ' + e);
-    for (const k in fields) assert.strictEqual(e[k], fields[k], label + ' error.' + k);
-    return true;
-  }, label + ' should throw');
-  assert.deepEqual(cpu.regs, before, label + ' registers changed');
-  assert.strictEqual(cpu.pc, PC, label + ' pc moved');
+// A step that must trap with illegal instruction (cause 2, mtval 0) and then leave
+// every register and pc as it was (the shared trap check covers them).
+function illegal(word, { regs } = {}) {
+  const { cpu } = setup(word, { regs });
+  expectTrap(cpu, 2, 0, { label: hex(word) });
 }
-
-const illegal = (word, opts) => fails(word, IllegalInstructionError, { pc: PC, instruction: word }, opts);
 
 // --- encoder anchor ---------------------------------------------------------
 
@@ -298,26 +291,19 @@ test('JALR adds its offset to rs1 with 32-bit wrap', () => {
 
 // --- after the jump ---------------------------------------------------------
 
-test('the step after a jump faults at the target and leaves pc on it', () => {
-  const rows = [
-    [jal(0x100, 0), {}, PC + 0x100, IllegalInstructionError, { pc: PC + 0x100, instruction: 0 }],
-    [jalr(0, 2, 0), { 2: 0 }, 0, MemoryAccessError, { address: 0, kind: 'load' }],
-    [jalr(0, 2, 0), { 2: E - 2 }, E - 2, MemoryAccessError, { address: E - 2 }],
-    [br(BEQ, -2048, 0, 0), {}, 0x7ffffc00, MemoryAccessError, { address: 0x7ffffc00 }],
+test('the step after a jump traps at the target: mepc is the target, and the cause is 1 (fetch fault, mtval the target) or 2 (word 0)', () => {
+  const rows = [ // [word, regs, target, cause, mtval]
+    [jal(0x100, 0), {}, PC + 0x100, 2, 0],
+    [jalr(0, 2, 0), { 2: 0 }, 0, 1, 0],
+    [jalr(0, 2, 0), { 2: E - 2 }, E - 2, 1, E - 2],
+    [br(BEQ, -2048, 0, 0), {}, 0x7ffffc00, 1, 0x7ffffc00],
   ];
-  for (const [word, regs, target, type, fields] of rows) {
+  for (const [word, regs, target, cause, mtval] of rows) {
     const { cpu } = setup(word, { regs });
     const label = hex(word);
     cpu.step();
     assert.strictEqual(cpu.pc, target, label + ' target');
-    const after = Int32Array.from(cpu.regs);
-    assert.throws(() => cpu.step(), (e) => {
-      assert.ok(e instanceof type, label + ' error type, got ' + e);
-      for (const k in fields) assert.strictEqual(e[k], fields[k], label + ' error.' + k);
-      return true;
-    }, label + ' second step should throw');
-    assert.strictEqual(cpu.pc, target, label + ' pc after the fault');
-    assert.deepEqual(cpu.regs, after, label + ' registers changed by the fault');
+    expectTrap(cpu, cause, mtval, { mepc: target, label: label + ' second step' });
   }
 });
 
