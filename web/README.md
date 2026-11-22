@@ -1,8 +1,9 @@
 # web/
 
-The page side of `linux.html`: the HTML template and the terminal, later the inspector. Everything here ends up inside the single output file.
+The page side of `linux.html`: the HTML template, the terminal and the run loop, later the inspector. Everything here ends up inside the single output file.
 
 - `term.js`: the terminal text model. `term()` returns `write(bytes)`; each call feeds UART bytes (a Uint8Array or an Array) and returns the screen as an array of line strings. It handles printable text, CR, LF, BS, TAB, a 1,000-line scrollback, `ESC[H` and `ESC[J`, and swallows every other escape (colours are out of scope). The header has the byte table and why. **`term.js` must stay free of imports, DOM and Node APIs**, so the same file runs in the page and under `node --test` (`tests/term.test.mjs`, `tests/template.test.mjs` P4).
+- `loop.js`: the run loop and the keyboard map. `loop(m, o, show, now, later, cancel)` runs the machine in batches of up to 20 ms, yields with `later`, sleeps while the guest waits in WFI, and returns `send(text)`; `key(e)` turns a KeyboardEvent into the bytes a serial terminal sends, or a falsy value for keys the browser keeps (Meta, Ctrl+V, unmapped keys). The header has the batch rules and the time model. **`loop.js` stays free of imports, DOM and Node APIs** (`tests/loop.test.mjs` L7): the host passes its clock and timers in, so Node drives it with fakes.
 - `template.html`: the page. Inline CSS, one empty `<pre>` and one inline classic script. No external resources and no HTML or CSS comments, because they would ship; explanations go here or in a JS comment inside the script.
 
 ## The `show`/`term` contract
@@ -10,6 +11,22 @@ The page side of `linux.html`: the HTML template and the terminal, later the ins
 - The script creates one model with `term()`, once, and defines a top-level `show(bytes)` for the run loop (#37) to call. `show` feeds the bytes and sets the `<pre>`'s `textContent` to the lines joined with `\n`, then scrolls to the bottom.
 - Guest bytes reach the DOM only through `textContent`, never `innerHTML` or similar, so markup in the output shows as text.
 - Call `term()` with no arguments: its parameters are its state.
+
+## Exact arity
+Several functions keep their state or locals in spare default parameters after the real ones, which saves bytes but means an extra argument would silently replace a local. Call them with exactly the arguments listed: `term()`, `loop(m, o, show, now, later, cancel)` (six), `key(e)` (one), `boot(image, dtb)` (two). `send(text)` is the exception: its spare parameter is assigned before it is read, so the page passes `e.preventDefault()`'s undefined as a second argument to save 2 B.
+
+## The `boot` contract (#38)
+- The inline script also defines a global `boot(image, dtb)`, and expects `machine` (from `emulator/machine.js`), `loop` and `key` in its scope next to `term`. The packer inlines them; until then the page only renders an empty `<pre>`.
+- `image` and `dtb` are Uint8Arrays. Call `boot` once, after decoding.
+- `boot` builds the machine with an output array `o`, starts `loop(m, o, show, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` and `onpaste` on the window.
+- `keydown`: when `key(e)` gives bytes, the default is prevented and they go to `send`; otherwise the event is left alone, so F5, F12, Ctrl+V and the Meta shortcuts keep working. The key is held in a page global `k`, as `t` and `p` are.
+- `paste`: the clipboard's text goes to `send`, which turns CRLF and LF into CR. `getData` is called as a tagged template, so its argument is `['text']`, which the browser turns into the string `text`.
+- Poweroff or restart stops the loop and leaves the last output on screen; there is no reboot.
+
+## The hold flag (#39)
+- The loop reads `m.h` once at the start of every batch. While it is truthy, a batch does nothing: no steps, no `show`, nothing scheduled, so the loop stops.
+- While held, the inspector may call `m.run(1)` to step and read the machine's state.
+- To resume, clear `m.h` and call `send('')`, which is also the plain wake call (it queues nothing).
 
 ## Why the page looks the way it does
 - `*{margin:0}` covers both the body's and the `<pre>`'s default margins, so the `<pre>` at `height:100vh` fills the window without a page scrollbar; `overflow:auto` gives it its own.
