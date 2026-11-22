@@ -40,7 +40,9 @@
 // second argument is harmless (the page passes one to save bytes).
 export const loop = (m, o, show, now, later, cancel, s, id, c = m.cpu, timer = m.timer, go = (d, t = now()) => {
   if (!m.h) {
-    for (c.w = 0; m.run(1024), !m.stopped && !c.w && now() - t < 20;);
+    // stopped | w is 0 or at least 1 and only `true > 0` holds, so this runs
+    // on while under 20 ms, not stopped and not in WFI.
+    for (c.w = 0; m.run(1024), now() - t < 20 > (m.stopped | c.w););
     0 in o && show(o.splice(0));
     // A falsy delay is "soon". The rx test comes first, so a byte still
     // waiting does not use up the skip.
@@ -60,9 +62,11 @@ const keys = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowU
 /** The bytes a serial terminal sends for KeyboardEvent e, or a falsy value to leave e to the browser. */
 export const key = (e, k = e.key) =>
   // Meta and Ctrl+V stay with the browser, so paste and the Mac shortcuts
-  // work. Bitwise `|` and `&` on the flags save 2 B over `||` and `&&`.
-  e.metaKey | e.ctrlKey & /^v$/i.test(k) ? 0
+  // work. Bitwise `|` and `&` on the flags save 2 B over `||` and `&&`. The
+  // unanchored /v/ is enough, as no mapped key name contains a v.
+  e.metaKey | e.ctrlKey & /v/i.test(k) ? 0
     : k[1] ? keys[k]
-    // Ctrl+letter is the letter's code & 31; Ctrl with Alt is AltGr, which
-    // types its character.
-    : e.ctrlKey > e.altKey ? String.fromCharCode(k.charCodeAt() & 31) : k;
+    // Ctrl+letter is the letter's code & 31. Ctrl with a key below @ (digits,
+    // - = + Space) stays with the browser (zoom), so it gives false. Ctrl
+    // with Alt is AltGr, which types its character.
+    : e.ctrlKey > e.altKey ? k > '?' && String.fromCharCode(k.charCodeAt() & 31) : k;
