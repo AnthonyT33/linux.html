@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { machine as realMachine } from '../emulator/machine.js';
 import { disasm } from '../emulator/disasm.js';
+import { MemoryAccessError, hex } from '../emulator/memory.js';
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const html = () => read('../web/template.html');
@@ -34,10 +35,13 @@ test('P2 the page has only the allowed tags, one pre, one style and one attribut
   assert.ok(!text.includes('<!--'));
 });
 
-// A <pre> that clamps scrollTop to the current scrollHeight, as a browser does, and refuses any markup route.
+// A <pre> that clamps scrollTop to the current scrollHeight, as a browser does, always holds a string in textContent
+// (null and undefined give '', anything else is converted), and refuses any markup route.
 function stubPage() {
   const pre = {
-    textContent: '',
+    _text: '',
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = v == null ? '' : String(v); },
     _top: 0,
     get scrollTop() { return this._top; },
     set scrollTop(v) { this._top = Math.min(v, this.scrollHeight); },
@@ -175,14 +179,17 @@ test('P7 a key press leaves no global k behind: the handler keeps its mapped key
   assert.equal(vm.runInContext('typeof k', ctx), 'undefined');
 });
 
-// The run controls (issue #39). The clock advances 100 ms per call, so every batch is exactly one run(1024), and the
-// timers record their callbacks so a test fires the pending one by hand. makeMachine(image, dtb, out) builds the fake or real machine.
+// The run controls (issue #39) and the panels (issue #40). The clock advances 100 ms per call, so every batch is exactly one
+// run(1024), and the timers record their callbacks so a test fires the pending one by hand. makeMachine(image, dtb, out)
+// builds the fake or real machine. The context offers what the packed script has and the page may use besides the
+// template's own names: disasm (a wrapper that counts calls and their argument counts, and passes every argument on) and
+// memory.js's hex, nothing more.
 async function controlPage(makeMachine, image = new Uint8Array(3), dtb = new Uint8Array(4)) {
   const { term } = await import('../web/term.js');
   const { loop, key } = await import('../web/loop.js');
   const script = html().match(/<script>([\s\S]*?)<\/script>/)[1];
   const { pre, document } = stubPage();
-  const timers = [], listeners = {};
+  const timers = [], listeners = {}, disasmArgs = [];
   let t = 0, m;
   const Date = { now: () => (t += 100) };
   const setTimeout = (fn, ms) => timers.push({ fn, ms, cancelled: false, ran: false }) - 1;
@@ -190,22 +197,70 @@ async function controlPage(makeMachine, image = new Uint8Array(3), dtb = new Uin
   const addEventListener = (type, fn) => { listeners[type] = fn; };
   document.addEventListener = addEventListener;
   const machine = (i, d, o) => (m = makeMachine(i, d, o));
-  const ctx = vm.createContext({ term, loop, key, Date, document, setTimeout, clearTimeout, machine, addEventListener });
+  const counted = (...a) => (disasmArgs.push(a.length), disasm(...a));
+  const ctx = vm.createContext({ term, loop, key, disasm: counted, hex, Date, document, setTimeout, clearTimeout, machine, addEventListener });
   vm.runInContext(script, ctx);
   vm.runInContext('boot', ctx)(image, dtb);
   const pending = () => timers.filter((x) => !x.cancelled && !x.ran);
   const firePending = () => { const x = pending().at(-1); x.ran = true; x.fn(); };
-  return { m, pre, ctx, timers, pending, firePending, handler: handlerOf(ctx, document, listeners) };
+  return { m, pre, ctx, timers, pending, firePending, disasmArgs, handler: handlerOf(ctx, document, listeners) };
 }
 
-// No own `h`, as the real machine. run(1) calls onStep(out, how many single steps so far), which a test uses to print.
-function fakeMachine(onStep = () => {}) {
+// The cpu fields the panel reads. bus.go is as strict as the real one: a method (it uses this), it takes any address
+// as int32 or uint32, and it throws MemoryAccessError unless all n bytes lie in RAM, [0x80000000, 0x84000000).
+function fakeCpu({ pc = 0x80000000, p = 3, words = {}, regs = [], csrs = {} } = {}) {
+  const cpu = {
+    regs: new Int32Array(32), pc, p, c: new Int32Array(4096),
+    bus: {
+      calls: [], words,
+      go(a, n) {
+        this.calls.push([a, n]);
+        a >>>= 0;
+        if (a < 0x80000000 || a + n > 0x84000000) throw new MemoryAccessError(a, n, 'load');
+        return (this.words[a] ?? 0x13) >>> 0;
+      },
+    },
+  };
+  cpu.c[0x301] = 0x40101101;
+  regs.forEach((v, i) => { cpu.regs[i] = v; });
+  for (const [n, v] of Object.entries(csrs)) cpu.c[n] = v;
+  return cpu;
+}
+
+// No own `h`, as the real machine. run(1) calls onStep(out, how many single steps so far), which a test uses to print;
+// every other run calls onBatch(out, how many such runs so far).
+function fakeMachine(onStep = () => {}, { onBatch = () => {}, ...cpuInit } = {}) {
   const runs = [];
   return (i, d, out) => ({
-    rx: [], stopped: 0, cpu: {}, timer: { r: undefined, tick() {} }, runs,
-    run(n) { runs.push(n); if (n === 1) onStep(out, runs.filter((r) => r === 1).length); },
+    rx: [], stopped: 0, cpu: fakeCpu(cpuInit), timer: { r: undefined, tick() {} }, runs,
+    run(n) {
+      runs.push(n);
+      if (n === 1) onStep(out, runs.filter((r) => r === 1).length);
+      else onBatch(out, runs.filter((r) => r !== 1).length);
+    },
   });
 }
+
+// Panel text: "\n" then the current-instruction line, then 41 values in rows of eight (x0..x31, the eight trap CSRs, priv).
+// Written out as literals; each instruction line is checked against disasm when the file loads.
+const instrLine = (line) => {
+  const [pc, word, ...text] = line.trim().split(' ');
+  const got = disasm(parseInt(word, 16), parseInt(pc, 16));
+  if (got !== text.join(' ')) throw new Error(`fixture "${line}": ${word} at ${pc} disassembles to "${got}"`);
+  return line;
+};
+const ZERO_ROW = '00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000';
+const ZERO_TAIL = [ZERO_ROW, ZERO_ROW, ZERO_ROW, ZERO_ROW, ZERO_ROW, '00000003'].join('\n');
+const D = '\n' + instrLine('80000000 00000013 addi zero,zero,0') + '\n' + ZERO_TAIL;
+const FAULT_D = '\n00000000 ????????\n' + ZERO_TAIL;
+
+// A handler that returns exactly false cancels the event, so a key press fails if it does.
+const press = (keydown, name) => {
+  const e = keyEvent(name);
+  const r = keydown(e);
+  assert.notStrictEqual(r, false, `${name}: the handler returned false, which cancels the event`);
+  return e;
+};
 
 const f8 = () => keyEvent('F8');
 const f9 = () => keyEvent('F9');
@@ -219,18 +274,19 @@ test('R1 F8 pauses the loop, and the next F8 resumes it with a batch run at once
   assert.ok(m.h, 'paused: m.h is truthy');
   assert.deepStrictEqual(m.runs, [1024]);
   assert.deepStrictEqual(m.rx, []);
-  assert.equal(pre.textContent, '');
+  assert.equal(pre.textContent.trimEnd(), D);
 
   const timersBefore = timers.length;
   firePending();
   assert.deepStrictEqual(m.runs, [1024], 'the held batch ran nothing');
   assert.equal(timers.length, timersBefore, 'the held batch scheduled nothing');
-  assert.equal(pre.textContent, '');
+  assert.equal(pre.textContent.trimEnd(), D);
 
   keydown(f8());
   assert.ok(!m.h, 'resumed: m.h is falsy');
   assert.deepStrictEqual(m.runs, [1024, 1024], 'a batch ran before the handler returned');
   assert.equal(timers.length, timersBefore + 1, 'and scheduled the next one');
+  assert.equal(pre.textContent, '', 'the panel is gone');
 
   firePending();
   assert.deepStrictEqual(m.runs, [1024, 1024, 1024], 'the loop is running again');
@@ -245,13 +301,13 @@ test('R2 F9 while paused runs exactly one step, shows its output before returnin
 
   keydown(f9());
   assert.deepStrictEqual(m.runs, [1024, 1], 'one run(1)');
-  assert.equal(pre.textContent, 'x');
+  assert.equal(pre.textContent.trimEnd(), 'x' + D);
   assert.ok(m.h, 'still held');
   assert.equal(timers.length, timersBefore, 'no setTimeout');
 
   keydown(f9());
   assert.deepStrictEqual(m.runs, [1024, 1, 1]);
-  assert.equal(pre.textContent, 'x');
+  assert.equal(pre.textContent.trimEnd(), 'x' + D);
   assert.ok(m.h, 'still held');
   assert.equal(timers.length, timersBefore, 'no setTimeout');
   assert.equal(pending().length, 0, 'nothing is pending');
@@ -317,21 +373,30 @@ PRINT_X.forEach(([word, text], i) => {
   if (got !== text) throw new Error(`fixture PRINT_X[${i}]: ${word.toString(16)} disassembles to "${got}", expected "${text}"`);
 });
 
-test('R6 with the real machine one F9 is one instruction, its output is shown at once, and resume continues from there', async () => {
+const PANEL_A = '\n' + instrLine('80000008 00b50023 sb a1,0(a0)') + '\n' + [
+  ZERO_ROW,
+  '00000000 00000000 10000000 00000078 00000000 00000000 00000000 00000000',
+  ZERO_ROW, ZERO_ROW, ZERO_ROW, '00000003',
+].join('\n');
+const PANEL_B = '\n' + instrLine('8000000c ffdff06f jal zero,0x80000008') + PANEL_A.slice(PANEL_A.indexOf('\n', 1));
+
+test('C2 with the real machine one F9 is one instruction, its output and the state after it are shown at once, and resume continues from there', async () => {
   const image = Uint8Array.from(PRINT_X.flatMap(([w]) => [w & 255, w >>> 8 & 255, w >>> 16 & 255, w >>> 24 & 255]));
   const { m: M, pre, firePending, handler } = await controlPage(realMachine, image, new Uint8Array(1536));
   const keydown = handler('keydown');
   assert.equal(M.steps, 1024);
   assert.equal(pre.textContent, 'x'.repeat(511));
 
-  keydown(f8());
+  press(keydown, 'F8');
   firePending();
   assert.equal(M.steps, 1024);
+  assert.equal(pre.textContent.trimEnd(), 'x'.repeat(511) + PANEL_A);
 
-  const seen = [];
+  const seen = [], texts = [];
   for (let i = 0; i < 4; i++) {
-    keydown(f9());
-    seen.push([M.steps, pre.textContent.length, M.cpu.pc]);
+    press(keydown, 'F9');
+    seen.push([M.steps, pre.textContent.indexOf('\n'), M.cpu.pc]);
+    texts.push(pre.textContent.trimEnd());
   }
   assert.deepStrictEqual(seen, [
     [1025, 512, 0x8000000c],
@@ -339,10 +404,85 @@ test('R6 with the real machine one F9 is one instruction, its output is shown at
     [1027, 513, 0x8000000c],
     [1028, 513, 0x80000008],
   ]);
+  assert.deepStrictEqual(texts, [
+    'x'.repeat(512) + PANEL_B,
+    'x'.repeat(512) + PANEL_A,
+    'x'.repeat(513) + PANEL_B,
+    'x'.repeat(513) + PANEL_A,
+  ]);
 
-  keydown(f8());
+  press(keydown, 'F8');
   assert.equal(M.steps, 2052);
-  assert.equal(pre.textContent.length, 1025);
+  assert.equal(pre.textContent, 'x'.repeat(1025));
+});
+
+test('C1 F8 pause shows the current instruction, x0 to x31, the eight trap CSRs in the runner order and the privilege, in a text that ends at the bottom of the view', async () => {
+  const { m, pre, handler, disasmArgs } = await controlPage(fakeMachine(undefined, {
+    pc: 0x80000010, p: 0, words: { 0x80000010: 0x00051463 },
+    regs: Array.from({ length: 32 }, (_, i) => -i),
+    csrs: { 0x300: 1, 0x304: 2, 0x344: 3, 0x305: 4, 0x340: 5, 0x341: 6, 0x342: 7, 0x343: 8 },
+  }));
+  press(handler('keydown'), 'F8');
+  assert.equal(pre.textContent.trimEnd(), [
+    '',
+    instrLine('80000010 00051463 bne a0,zero,0x80000018'),
+    '00000000 ffffffff fffffffe fffffffd fffffffc fffffffb fffffffa fffffff9',
+    'fffffff8 fffffff7 fffffff6 fffffff5 fffffff4 fffffff3 fffffff2 fffffff1',
+    'fffffff0 ffffffef ffffffee ffffffed ffffffec ffffffeb ffffffea ffffffe9',
+    'ffffffe8 ffffffe7 ffffffe6 ffffffe5 ffffffe4 ffffffe3 ffffffe2 ffffffe1',
+    '00000001 00000002 00000003 00000004 00000005 00000006 00000007 00000008',
+    '00000000',
+  ].join('\n'));
+  assert.ok(pre.scrollTop >= pre.scrollHeight, `scrollTop ${pre.scrollTop} < scrollHeight ${pre.scrollHeight}`);
+  assert.ok(m.cpu.bus.calls.every(([a, n]) => a === 0x80000010 && n === 4), 'the word is read with go(pc, 4): ' + JSON.stringify(m.cpu.bus.calls));
+  assert.ok(disasmArgs.length >= 1 && disasmArgs.every((n) => n === 2), 'disasm is called with exactly (word, pc): ' + disasmArgs);
+});
+
+test('C3 F8 resume removes the panel even when the resume batch prints nothing, and a later batch does not bring it back', async () => {
+  const { m, pre, firePending, handler } = await controlPage(fakeMachine());
+  const keydown = handler('keydown');
+  press(keydown, 'F8');
+  firePending();
+  assert.equal(pre.textContent.trimEnd(), D);
+
+  press(keydown, 'F8');
+  assert.equal(pre.textContent, '');
+  assert.deepStrictEqual(m.runs, [1024, 1024], 'the resume batch ran before the handler returned');
+
+  firePending();
+  assert.deepStrictEqual(m.runs, [1024, 1024, 1024]);
+  assert.equal(pre.textContent, '');
+});
+
+test('C4 while the machine runs no panel work is done, before, during or after a pause', async () => {
+  const printed = fakeMachine(undefined, { onBatch: (out, k) => out(0x60 + k) });
+  const { m, pre, firePending, handler, disasmArgs } = await controlPage(printed);
+  const keydown = handler('keydown');
+  const work = () => [disasmArgs.length, m.cpu.bus.calls.length];
+  for (let i = 0; i < 3; i++) firePending();
+  assert.equal(pre.textContent, 'abcd');
+  assert.deepStrictEqual(work(), [0, 0]);
+
+  press(keydown, 'F8');
+  assert.ok(disasmArgs.length >= 1, 'the pause disassembled the current instruction');
+  const held = work();
+
+  press(keydown, 'F8');
+  for (let i = 0; i < 3; i++) firePending();
+  assert.deepStrictEqual(work(), held);
+  assert.equal(pre.textContent, 'abcdefgh');
+});
+
+test('C5 a pc that no bus region maps shows ???????? for the instruction and does not throw, on F8 and on F9', async () => {
+  const { m, pre, firePending, handler } = await controlPage(fakeMachine((out, n) => { if (n === 1) out(120); }, { pc: 0 }));
+  const keydown = handler('keydown');
+  assert.doesNotThrow(() => press(keydown, 'F8'));
+  firePending();
+  assert.equal(pre.textContent.trimEnd(), FAULT_D);
+
+  assert.doesNotThrow(() => press(keydown, 'F9'));
+  assert.equal(m.runs.at(-1), 1);
+  assert.equal(pre.textContent.trimEnd(), 'x' + FAULT_D);
 });
 
 test('R7 browser shortcuts Ctrl+minus, Ctrl+equals and Ctrl+0 are neither sent to the guest nor cancelled, while a plain key is still prevented once and sent', async () => {
