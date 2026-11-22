@@ -163,7 +163,7 @@ This is the emulator's rule set from the `rv32i.js` header. The immediate bit la
 - **AC-D8 CSR numbers without a name (1 test).**
   - 0x18002573 -> `csrrs a0,0x180,zero` and 0xc0002573 -> `csrrs a0,0xc00,zero`;
   - 0x3b051073 -> `csrrw zero,0x3b0,a0` and 0x7c045073 -> `csrrwi zero,0x7c0,8`;
-  - the next numbers on each side of the named ranges: 0x30202573 -> `csrrs a0,0x302,zero`, plus the same form for 0x30302573 (`0x303`), 0x30602573 (`0x306`), 0x33f02573 (`0x33f`), 0x34502573 (`0x345`), 0xf1002573 (`0xf10`) and 0xf1502573 (`0xf15`);
+  - the next numbers on each side of the named ranges: 0x30202573 -> `csrrs a0,0x302,zero`, plus the same form for 0x30302573 (`0x303`), 0x30602573 (`0x306`), 0x30802573 (`0x308`), 0x33f02573 (`0x33f`), 0x34502573 (`0x345`), 0x34802573 (`0x348`), 0xf1002573 (`0xf10`) and 0xf1502573 (`0xf15`);
   - 0x00002573 -> `csrrs a0,0x0,zero`.
 
 **pc, state, robustness**
@@ -191,7 +191,7 @@ This is the emulator's rule set from the `rv32i.js` header. The immediate bit la
 - **AC-Doc (reviewer).**
   - The `disasm.js` header has the format table above, the legal-set summary, and the deviations: no aliases, no `#` comments, `.word`, CSR names limited to 13, FENCE fields ignored, targets mod 2^32 and the default pc 0.
   - It names the objdump command that the golden table matches.
-  - No file in `emulator/` other than `disasm.js` mentions `disasm`. That is a review check, not a test, because no behaviour can show that something is absent from the hot loop.
+  - No emulator module other than `disasm.js` mentions `disasm` (emulator/README.md does, as the data-model delta requires). That is a review check, not a test, because no behaviour can show that something is absent from the hot loop.
   - `disasm` is the only export.
   - `tests/README.md` gives the regeneration command.
 
