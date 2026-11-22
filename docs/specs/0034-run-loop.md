@@ -163,7 +163,7 @@ At most one scheduled callback is live at any time.
 | Input | Result |
 | --- | --- |
 | `metaKey`, or Ctrl with key `v`/`V` | falsy (the browser handles it) |
-| a 1-character key >= `@` (letters, `[  ] ^ _`), `ctrlKey` and not `altKey` | that character's code & 31 (`c` and `C` give 0x03) |
+| a 1-character key >= `@` (letters, `[ \ ] ^ _`), `ctrlKey` and not `altKey` | that character's code & 31 (`c` and `C` give 0x03) |
 | a 1-character key below `@` (digits, `- = + Space`), `ctrlKey` and not `altKey` | falsy: Ctrl+- zoom, Ctrl+0 must not reach the guest (default applied after review, owner may object) |
 | any other 1-character key (AltGr included) | the key itself |
 | `Enter`, `Backspace`, `Tab`, `Escape` | `\r`, `\x7f`, `\t`, `\x1b` |
