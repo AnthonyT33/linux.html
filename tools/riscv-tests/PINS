@@ -1,0 +1,7 @@
+# riscv-tests pins (issue #20). Read by tools/riscv-tests.sh; the hash and path
+# of every fetched file are in SHA256SUMS next to this file.
+#
+# Tests: github.com/riscv-software-src/riscv-tests, master as of 2026-10-19.
+RVT_COMMIT=3df703cd52d5f0d8224e3c50bf03c6cb70efff98
+# Env: github.com/riscv/riscv-test-env, the commit the riscv-tests pin's env submodule points at (2025-04-01).
+RVT_ENV_COMMIT=6de71edb142be36319e380ce782c3d1830c65d68

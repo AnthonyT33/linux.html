@@ -25,7 +25,7 @@ for f in mini-rv32ima.c mini-rv32ima.h default64mbdtc.h; do fetch "$f" "$emu/$f"
 fetch "$REF_IMAGE_ZIP" "$img"
 
 # Verify always, even for cached files. Delete any that fail, and say which.
-if ! out="$(cd "$DIR" && sha256sum -c "$SUMS" 2>&1)"; then
+if ! out="$(cd "$DIR" && sha256sum -c --strict "$SUMS" 2>&1)"; then
   echo "$out" >&2
   echo "$out" | sed -n 's/: FAILED$//p' | while read -r f; do rm -f "$DIR/$f"; done
   echo "ref-boot.sh: checksum mismatch (failed files removed)" >&2

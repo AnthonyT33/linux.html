@@ -9,3 +9,6 @@ VERSION      text eol=lf
 Makefile     text eol=lf
 *.mjs        text eol=lf
 *.dts text eol=lf
+# A CRLF checkout would put a carriage return into the pinned commits (so into URLs) and the checksum paths.
+PINS         text eol=lf
+SHA256SUMS   text eol=lf
