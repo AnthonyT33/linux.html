@@ -190,6 +190,8 @@ test('loads that end exactly at the end of RAM succeed', () => {
 test('the S-type offset is rebuilt from imm[11:5] and imm[4:0], sign-extended from bit 31', () => {
   const rows = [[0, 0x800], [31, 0x81f], [2016, 0xfe0], [-2048, 0x000], [-1, 0x7ff], [2047, 0xfff]];
   for (const [off, at] of rows) store(st(SB, off), { [at]: [0x5a] }, { regs: { 2: B, 3: 0x5a } });
+  // rs2 = x28 (0b11100) has bits 4:2 set while imm[4:0] = 0: any offset bit leaking in from rs2 moves the write.
+  store(st(SB, 0, 28), { 0x200: [0x5a] }, { regs: { 2: C, 28: 0x5a } });
 });
 
 test('SB, SH and SW write only the low 1, 2 and 4 bytes of the value, little-endian', () => {
