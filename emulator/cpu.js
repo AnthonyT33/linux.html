@@ -47,6 +47,24 @@
 // not run yet. Devices raise and lower their line by setting and clearing
 // bits in c[0x344] (mip) directly; the trap leaves mip alone, because the
 // device clears its own bit.
+//
+// Running. run(n, f) runs up to n steps; run(1) is step(). n is a
+// non-negative integer or Infinity (until f stops it or something throws);
+// anything else, and the return value, are unspecified. Without f it calls
+// step() exactly n times and does not stop at traps. With f, f() is called
+// before each step and a truthy return stops the batch before that step
+// runs, so run(0, f) never calls f. f may change machine state; the next step
+// sees it. The untraced loop is the old caller loop moved inside, with no
+// per-step test, so tracing off costs nothing. Always call step() with no
+// arguments: its parameters are its locals.
+//
+// cpu.t(cause, pc), if set, is called once per trap, after entry is
+// complete (pc = mtvec, p = 3, the CSRs written, the reservation cleared):
+// cause is the int32 mcause (interrupts negative), pc the uint32 mepc. It is
+// never called for a host error. A throw from f or from cpu.t propagates out
+// of step() and run() unchanged. Run until trap: hit = 0, cpu.t = () => hit
+// = 1, cpu.run(n, () => hit) stops at mtvec before the handler's first
+// instruction; until interrupt, cpu.t = cause => hit = cause < 0.
 
 import { RAM_BASE } from './memory.js';
 
@@ -97,6 +115,14 @@ export class Cpu {
       this.p = 3;
       this.r = c; // "none": no int32 address is === the CSR array
       this.pc = c[0x305] >>> 0;
+      // Last, so the hook sees entry complete; outside the try, so its throw propagates.
+      this.t?.(c[0x342], pc);
     }
+  }
+
+  // Two loops, chosen once per batch (see Running above).
+  run(n, f) {
+    if (f) while (n-- && !f()) this.step();
+    else while (n--) this.step();
   }
 }
