@@ -5,6 +5,7 @@
 //
 //   0x10000000 .. +0x100      UART   (device, added with addDevice)
 //   0x11000000 .. +0x10000    CLINT  (device, added with addDevice)
+//   0x11100000 .. +0x1000     syscon (device, added with addDevice)
 //   0x80000000 .. +RAM size   RAM    (plain little-endian bytes)
 //   everything else           nothing there: the access throws
 //
