@@ -48,9 +48,11 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
     await pump('# ', 'the shell prompt after root');
     assert.equal(prevented, 5);
 
-    // The held text is what follows the shell prompt: a newline, then 29 lines. Lines 1 to 7 are the CPU panel (the instruction line,
-    // four register rows, the CSR row, priv), 8 to 13 the RAM map and 14 to 29 the hex view at `base`. The prompt is taken from
-    // the text before F8, because the view's ASCII column may itself hold "# ".
+    // The held text is what follows the shell prompt: a newline, then 34 lines. Lines 1 to 7 are the CPU panel (the instruction line,
+    // four register rows, the CSR row, priv), 8 to 13 the RAM map, 14 to 29 the hex view at `base` and 30 to 34 the boot timeline
+    // (four stages, each with the step count at which the console first showed its marker, then the step count now). The prompt is
+    // taken from the text before F8, because the view's ASCII column may itself hold "# ".
+    const STAGES = ['Linux version', 'init process', 'login:', '# '];
     const h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
     const imageLength = readFileSync(REF_IMAGE).length, dtbLength = readFileSync(REF_DTB).length;
     const press = (name) => {
@@ -71,8 +73,8 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
     const checkPanel = (when, base) => {
       const text = page.pre.textContent;
       assert.ok(text.startsWith(prompted) && text.slice(prompted.length).startsWith('\n'), `${when}: no panel after the prompt; ${tail()}`);
-      const lines = text.slice(prompted.length + 1).replace(/\n+$/, '').split('\n');
-      assert.equal(lines.length, 29, `${when}: ${lines.length} lines; ${tail()}`);
+      const lines = text.slice(prompted.length + 1).replace(/\s+$/, '').split('\n');
+      assert.equal(lines.length, 34,`${when}: ${lines.length} lines; ${tail()}`);
       const m = /^([0-9a-f]{8}) ([0-9a-f]{8}) (.+)$/.exec(lines[0]);
       assert.ok(m, `${when}: the instruction line is ${JSON.stringify(lines[0])}`);
       assert.equal(m[3], disasm(parseInt(m[2], 16), parseInt(m[1], 16)), `${when}: the text for word ${m[2]} at ${m[1]}`);
@@ -81,10 +83,20 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
       assert.deepStrictEqual(lines.slice(7, 11), ['80000000 84000000 ram', '10000000 10000100 uart', '11000000 11010000 clint', '11100000 11101000 syscon'], `${when}: the bus regions`);
       assert.equal(lines[11], `80000000 ${h8(0x80000000 + imageLength)} image`, `${when}: the image line`);
       assert.equal(lines[12], `${h8(0x84000000 - 192 - dtbLength)} ${h8(0x84000000 - 192)} dtb`, `${when}: the dtb line`);
-      lines.slice(13).forEach((l, k) => {
+      lines.slice(13, 29).forEach((l, k) => {
         assert.match(l, /^[0-9a-f]{8}( ([0-9a-f]{2}|\?\?)){16} [\x20-\x7e]{16}$/, `${when}: view row ${k} is ${JSON.stringify(l)}`);
         assert.equal(l.slice(0, 8), h8(base + 16 * k), `${when}: view row ${k} address`);
       });
+      const counts = lines.slice(29, 33).map((l, k) => {
+        const stage = /^([1-9][0-9]*) (Linux version|init process|login:|# )$/.exec(l);
+        assert.ok(stage, `${when}: timeline line ${k + 1} is ${JSON.stringify(l)}`);
+        assert.equal(stage[2], STAGES[k], `${when}: timeline line ${k + 1} label`);
+        return Number(stage[1]);
+      });
+      counts.forEach((c, k) => assert.ok(k === 0 || c > counts[k - 1], `${when}: the stage counts ${counts} do not increase`));
+      const now = /^([0-9]+) now$/.exec(lines[33]);
+      assert.ok(now, `${when}: the now line is ${JSON.stringify(lines[33])}`);
+      assert.ok(Number(now[1]) >= counts[3], `${when}: now ${now[1]} is before the shell stage ${counts[3]}`);
       return lines;
     };
 
@@ -101,7 +113,9 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
     const end = checkPanel('after End', parseInt(sp, 16));
     assert.equal(end[13].slice(0, 8), sp, 'End: the view starts at x2');
     key('F9');
-    checkPanel('after F9', parseInt(sp, 16));
+    const stepped = checkPanel('after F9', parseInt(sp, 16));
+    assert.deepStrictEqual(stepped.slice(29, 33), end.slice(29, 33), 'F9 leaves the four stage lines alone');
+    assert.equal(stepped[33], `${Number(end[33].split(' ')[0]) + 1} now`, 'one F9 is one step on the now line');
     key('F8');
     assert.ok(page.pre.textContent.endsWith('# '), `the panel is still there after the resume; ${tail()}`);
     for (const k of ['e', 'c', 'h', 'o', ' ', 'o', 'k', 'Enter']) key(k);
