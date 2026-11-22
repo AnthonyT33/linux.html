@@ -69,6 +69,7 @@ export class Bus {
   // The one place every access goes through: a load when value is undefined,
   // otherwise a store. All `size` bytes must fit in one region, and the
   // check comes before any call, so a rejected store writes nothing.
+  // rv32i.js calls this directly for loads and stores, passing the width.
   go(addr, size, value) {
     addr >>>= 0; // registers are signed int32; the bus works in unsigned addresses
     for (const [base, end, device] of this.regions) if (addr >= base && addr + size <= end)

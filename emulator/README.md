@@ -4,6 +4,6 @@ RV32IMA(+C) CPU core, devices (CLINT, 8250 serial, RAM) and a Node.js runner for
 
 - `memory.js`: the guest memory map. `Bus` maps RAM at 0x80000000 and registered devices, does little-endian 8/16/32-bit loads and stores, and throws `MemoryAccessError` for anything outside them.
 - `cpu.js`: `Cpu` with 32 registers, a pc and a fetch-decode-execute `step()`. Instruction handlers are registered per opcode; an opcode with no handler throws `IllegalInstructionError`.
-- `rv32i.js`: `rv32i(cpu)` registers the RV32I arithmetic and logic handlers (LUI, AUIPC, OP-IMM, OP) on a `Cpu`; reserved encodings in those opcodes throw `IllegalInstructionError`.
+- `rv32i.js`: `rv32i(cpu)` registers the RV32I arithmetic and logic handlers (LUI, AUIPC, OP-IMM, OP) and the loads and stores (LB, LH, LW, LBU, LHU, SB, SH, SW; misaligned allowed) on a `Cpu`; reserved encodings in those opcodes throw `IllegalInstructionError`.
 
 All of these files are ES modules (see the root `package.json`) and avoid Node-only APIs so the emulator can later run in a browser.
