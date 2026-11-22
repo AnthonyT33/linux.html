@@ -117,6 +117,9 @@ The interrupt check is a `throw` of the cause at the start of `step()`, so it re
 ### MRET reuses the jump rule, MPP by XOR
 MRET sets `pc = mepc - 4` like every jump. MPP only holds 0 or 3, so a CSR write to mstatus is fixed by XOR-ing bit 11 with `(v >> 1 ^ v) & 2048` inside the store expression, 4 B less than a separate step. Total for traps, interrupts and U-mode: 126 B minified. (#26)
 
+### A device as one expression
+The CLINT (`emulator/clint.js`, 150 B minified) keeps its registers in a plain object keyed by `offset % 3` (offsets 0, 0x4000, 0x4004 become 0, 1, 2), so a store needs no decode and an unwritten mtimecmp sums to NaN, which never fires, with no reset code. mtime is one double, so a tick has no carry and the Bus's own mask turns it into two words (`t` and `t / 2**32`). A store recomputes by calling `tick(0)`, and the device writes mip in one assignment. The cost is that out-of-spec stores alias a register (documented in the header). Using a method for `store` rather than an arrow keeps it returning nothing, which SC.W needs. (#27)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

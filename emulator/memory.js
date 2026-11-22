@@ -58,7 +58,8 @@ export class Bus {
   store16(addr, value) { this.go(addr, 2, value); }
   store32(addr, value) { this.go(addr, 4, value); }
 
-  /** Map [base, base + size) to a device with load(offset, size) and store(offset, size, value). */
+  /** Map [base, base + size) to a device with load(offset, size) and store(offset, size, value).
+   store() must return undefined: SC.W keeps a store's result (see rv32i.js). */
   addDevice(base, size, device) {
     base >>>= 0;
     // Half-open ranges, so a device that ends where another begins is fine.

@@ -116,6 +116,13 @@ test('mtimecmp compares as one 64-bit unsigned number, not word by word', () => 
   assert.equal(mip(), MTIP, 'mtime 1:0000000A >= cmp');
   cmpHiFirst(0xFFFFFFFF, 0xFFFFFFFF);
   assert.equal(mip(), 0, 'cmp FFFFFFFF:FFFFFFFF is unsigned, the largest');
+  // A low word of 2**31 or more is the common case for Linux; it must not read as negative.
+  const b = rig();
+  b.cmpHiFirst(0, 0x80000000);
+  b.dev.tick(0x7FFFFFFF);
+  assert.equal(b.mip(), 0, 'cmp 0:80000000 is above mtime 0:7FFFFFFF');
+  b.dev.tick(1);
+  assert.equal(b.mip(), MTIP, 'mtime 0:80000000 >= cmp');
 });
 
 test('every store to mtimecmp recomputes MTIP at once, whichever word goes first', () => {

@@ -24,15 +24,21 @@
 // exists (no PLIC; the UART is polled). An external source would need the
 // other bits kept.
 //
-// Registers live in a plain object keyed by the store offset, so a store
-// needs no decode. What the code does with accesses Linux never makes:
+// Registers live in a plain object keyed by the store offset modulo 3, so a
+// store needs no decode: offsets 0, 0x4000 and 0x4004 are keys 0, 1 and 2.
+// What the code does with accesses Linux never makes:
 // - a load at any offset returns mtime: the high word when offset bit 2 is
 //   set, else the low word (so msip and mtimecmp do not read back);
-// - a store at any offset keeps its value under that offset and recomputes;
-//   only offsets 0, 0x4000 and 0x4004 are ever read back, so sub-word,
-//   misaligned and other-hart stores change nothing else, and a store to
-//   mtime never changes mtime;
-// - msip uses only bit 0 of what is stored.
+// - a store at any offset overwrites one of the three registers and
+//   recomputes. Offsets that are not 0, 0x4000 or 0x4004 alias one by their
+//   remainder mod 3: a store to mtime low (0xBFF8) lands on mtimecmp low and
+//   to mtime high (0xBFFC) on mtimecmp high, an sb at 0x4001 on mtimecmp
+//   high, and another hart's msip on one of the three. An sb or sh at
+//   exactly 0, 0x4000 or 0x4004 replaces the whole register with the
+//   zero-extended value. None of this can change mtime, which only tick
+//   moves, and Linux never does any of it;
+// - msip uses only bit 0 of what is stored (so a stray value cannot set
+//   MTIP or MEIP).
 //
 // Reset: mtime 0 and msip 0. mtimecmp is unset until the guest stores both
 // words; until then the sum is NaN and MTIP stays clear. Linux clears mie at
@@ -46,6 +52,6 @@
 export const clint = (cpu, r = {}, t = 0, d = {
   load: o => o & 4 ? t / 2 ** 32 : t,
   // Braces: SC.W keeps the result of a Bus store, so store() returns nothing.
-  store(o, s, v) { d.tick(0, r[o] = v) },
-  tick: n => cpu.c[0x344] = ((t += n) >= r[0x4004] * 2 ** 32 + r[0x4000]) << 7 | r[0] << 3 & 8,
+  store(o, s, v) { d.tick(0, r[o % 3] = v) },
+  tick: n => cpu.c[0x344] = ((t += n) >= r[2] * 2 ** 32 + r[1]) << 7 | r[0] << 3 & 8,
 }) => d;

@@ -36,3 +36,6 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 ## Noted in #26 (traps)
 - The CPU fetch now calls `bus.go` directly, so the six Bus wrappers `load8` to `store32` are used only by tests (about 173 B mangled in memory.js, more than #26 added). Removing them means migrating the tests to `go`. Do it as a small slice when sizing the final build.
 - Known limit: a store or AMO-write fault at an address equal to pc would be reported as a fetch fault (cause 1). Not reachable until a device rejects stores at its own code address.
+
+## Declined in #27 (CLINT)
+- Dropping `& 8` on the msip term (-2 B): a stray msip value of 0x100 or more would set MEIP (bit 11), which the CPU takes as an external interrupt.
