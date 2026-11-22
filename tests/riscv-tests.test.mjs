@@ -1,9 +1,9 @@
-// The official riscv-tests rv32ui and rv32um "p" suites against our emulator (issues #20, #23).
+// The official riscv-tests rv32ui, rv32um and rv32ua "p" suites against our emulator (issues #20, #23, #24).
 //
 // Three layers, in file order:
 //   1. Self-tests of the harness (always run): the ELF loader on hand-built ELFs,
 //      and the CSR/MRET/trap stub in rvtest-env.mjs on single instruction words.
-//   2. The run loop and the named rv32ui-p and rv32um-p tests, which need the ELFs
+//   2. The run loop and the named rv32ui-p, rv32um-p and rv32ua-p tests, which need the ELFs
 //      that `make riscv-tests` builds into build/riscv-tests (override: RVT_DIR).
 //   3. Mutation checks: break one instruction in the emulator from the outside and
 //      show the harness notices, and only for the instruction that is broken.
@@ -205,10 +205,10 @@ test('SYSTEM words the stub does not handle stay illegal and change no register,
   }
 });
 
-// --- Run loop and the rv32ui-p and rv32um-p suites ----------------------------
+// --- Run loop and the rv32ui-p, rv32um-p and rv32ua-p suites ----------------------------
 
 const RVT_DIR = process.env.RVT_DIR ? resolve(process.env.RVT_DIR) : fileURLToPath(new URL('../build/riscv-tests', import.meta.url));
-const SUITES = ['rv32ui', 'rv32um'];
+const SUITES = ['rv32ui', 'rv32um', 'rv32ua'];
 const makefrag = (suite) => RVT_DIR + '/src/isa/' + suite + '/Makefrag';
 const MISSING = 'riscv-tests build output not found in ' + RVT_DIR + ': run make riscv-tests';
 const elf = (name, suite = 'rv32ui') => readFileSync(RVT_DIR + '/' + suite + '-p-' + name);
@@ -227,7 +227,7 @@ const namesOf = (suite) => existsSync(makefrag(suite))
   : [];
 
 // Suite, then name, to reason. Empty: every test is expected to pass.
-const EXCLUDED = { rv32ui: {}, rv32um: {} };
+const EXCLUDED = { rv32ui: {}, rv32um: {}, rv32ua: {} };
 
 needsBuild('rv32ui-p-simple runs to a pass: entry at the link address, tohost on a 4 KiB boundary above it', () => {
   const r = run(elf('simple'));
@@ -299,3 +299,20 @@ needsBuild('a DIV by zero that gives 0 fails rv32um-p-div and leaves mul and rem
   assert.equal(passed(r), false);
   for (const control of ['mul', 'rem']) assert.ok(passed(run(elf(control, 'rv32um'), divByZeroIsZero)), control + ' must still pass');
 }, 'rv32um');
+
+// SC always stores rs2 and reports success, so rv32ua-p-lrsc fails where it expects an SC to fail.
+const scAlwaysSucceeds = wrap(0x2f, (real, c, w) => {
+  if ((w >> 12 & 7) !== 2 || w >>> 27 !== 3) return real(c, w);
+  const rd = w >> 7 & 31;
+  c.bus.store32(c.regs[w >> 15 & 31], c.regs[w >> 20 & 31]);
+  if (rd) c.regs[rd] = 0;
+});
+
+needsBuild('an SC that always succeeds fails rv32ua-p-lrsc and leaves amoadd_w and amoswap_w passing', () => {
+  const r = run(elf('lrsc', 'rv32ua'), scAlwaysSucceeds);
+  assert.equal(r.mret, true);
+  assert.equal(r.tohost % 2, 1);
+  assert.ok(r.tohost > 1, 'tohost ' + r.tohost);
+  assert.equal(passed(r), false);
+  for (const control of ['amoadd_w', 'amoswap_w']) assert.ok(passed(run(elf(control, 'rv32ua'), scAlwaysSucceeds)), control + ' must still pass');
+}, 'rv32ua');

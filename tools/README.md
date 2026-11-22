@@ -6,7 +6,7 @@ Build tooling that ships with the repo: `flatcc.sh` (the only way to build flat 
 
 `ref-boot.sh` fetches, verifies (`ref/PINS`, `ref/SHA256SUMS`) and builds the mini-rv32ima reference emulator and its Linux image, then `ref-boot.mjs` boots it under a pseudo-terminal and records commands (`make ref-boot`). `boot-driver.mjs` is the console driver shared by both boot scripts.
 
-`riscv-tests.sh` fetches the pinned riscv-tests sources one file at a time (`riscv-tests/PINS`, `riscv-tests/SHA256SUMS`), verifies every file and builds the `rv32ui-p-*` and `rv32um-p-*` ELFs into `build/riscv-tests/` (`make riscv-tests`; `tests/riscv-tests.test.mjs` runs them).
+`riscv-tests.sh` fetches the pinned riscv-tests sources one file at a time (`riscv-tests/PINS`, `riscv-tests/SHA256SUMS`), verifies every file and builds the `rv32ui-p-*`, `rv32um-p-*` and `rv32ua-p-*` ELFs into `build/riscv-tests/` (`make riscv-tests`; `tests/riscv-tests.test.mjs` runs them).
 
 `ref-dts.sh` extracts the reference device tree from the emulator source and decompiles it into `docs/notes/ref-machine.dts` (`dtc`).
 
