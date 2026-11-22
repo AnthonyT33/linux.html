@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot riscv-tests; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot riscv-tests node-boot; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -72,6 +72,12 @@ rm -f "$T/docker.log"
 onhost ref-boot > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/ref-boot.sh"*) ok "host ref-boot: runs tools/ref-boot.sh";; *) bad "host ref-boot: runs tools/ref-boot.sh (got: $log)";; esac
+
+# node-boot is a human target: interactive (-it), and it runs the runner script, not a bare make recipe.
+rm -f "$T/docker.log"
+onhost node-boot > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"-it"*"linuxhtml-tools tools/node-boot.sh"*) ok "host node-boot: interactive, runs tools/node-boot.sh";; *) bad "host node-boot: interactive, runs tools/node-boot.sh (got: $log)";; esac
 
 # riscv-tests downloads into build/ in the repo too, so it needs no extra volume either.
 rm -f "$T/docker.log"
