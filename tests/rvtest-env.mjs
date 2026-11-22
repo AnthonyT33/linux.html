@@ -14,21 +14,20 @@
 //   - Before the test body, the start-up code writes a handful of CSRs
 //     (mtvec, satp, PMP, mie, medeleg, mideleg, mstatus, mepc, mnstatus), reads
 //     mhartid (any hart but 0 spins forever, RISCV_MULTICORE_DISABLE) and enters
-//     the test with MRET.
+//     the test with MRET. The writes to CSRs this hart lacks are guarded by a
+//     trap to mtvec, which skips each one.
 //
 // What is real and what is stubbed here:
 //   Real (the emulator under test): every RV32I instruction, FENCE and FENCE.I,
-//     and the ECALL/EBREAK legality plus the cpu.ecall hook.
-//   Stubbed (this file): CSRs are plain storage with no side effects (writes to
-//     satp, PMP, mie, the delegation registers, mnstatus and mstatus change
-//     nothing and no mstatus bit is interpreted); mhartid reads 0 because nothing
-//     writes it; MRET only sets pc to mepc (no privilege modes, no MIE/MPIE/MPP);
-//     ECALL and EBREAK set mepc and mcause and jump to mtvec (no mtval, no mstatus
-//     update). Other traps are not modelled: an illegal instruction or a memory
-//     fault throws out of step() and the test fails with that error.
-//   A write to a read-only CSR (number bits 11:10 = 3) is illegal, as on hardware.
-//   That keeps `csrr a0, mhartid` legal (CSRRS with rs1 = x0 does not write) and
-//   keeps `unimp` (csrrw x0, cycle, x0, the last word of every test) illegal.
+//     the ECALL/EBREAK legality plus the cpu.ecall hook, and the six Zicsr
+//     instructions with the CSR file cpu.c (masks, read-only and unimplemented CSRs).
+//   Stubbed (this file, until traps exist in #26): MRET only sets pc to mepc (no
+//     privilege modes, no MIE/MPIE/MPP); ECALL and EBREAK set mepc and mcause and
+//     jump to mtvec (no mtval, no mstatus update); and a Zicsr word the real handler
+//     rejects (the start-up code's guarded writes to mnstatus, satp, PMP, medeleg
+//     and mideleg, and `unimp`) traps with mcause 2, which is how the start-up code
+//     skips what the hart lacks. Any other error propagates out of step() and the
+//     test fails with it.
 //
 // The MRET guard: the pinned CHECK_XLEN (`li a0,1; slli a0,a0,31; bltz a0,1f;
 // RVTEST_PASS`) runs before the MRET into the test body. An emulator whose BLT or
@@ -36,41 +35,35 @@
 // tohost = 1 for every test. A test therefore passes only if tohost == 1 and an
 // MRET ran first, which proves the start-up code ran to its end.
 
-import { Cpu } from '../emulator/cpu.js';
+import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
 import { Bus } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
 import { loadElf } from './elf.mjs';
 
 const MRET = 0x30200073, MEPC = 0x341, MCAUSE = 0x342, MTVEC = 0x305;
 
-// Call after rv32i(cpu). Returns { csr, mret }: csr maps a CSR number to its value
-// (unset reads 0), mret turns true when the guest executes MRET.
+// Call after rv32i(cpu). Returns { mret }, which turns true when the guest executes MRET.
 export function rvtestEnv(cpu) {
-  const state = { csr: {}, mret: false };
+  const state = { mret: false };
   const emulated = cpu.handlers[0x73];
   // Jumps use the emulator's convention: set pc to target - 4 and step() adds 4.
   const jump = (target) => { cpu.pc = (target >>> 0) - 4; };
+  const trap = (c, cause) => { c.c[MEPC] = c.pc; c.c[MCAUSE] = cause; jump(c.c[MTVEC]); };
 
   cpu.register(0x73, (c, w) => {
-    const f3 = w >> 12 & 7, n = w >>> 20, rd = w >> 7 & 31, rs1 = w >> 15 & 31;
     if (w === MRET) {
       state.mret = true;
-      return jump(state.csr[MEPC]);
+      return jump(c.c[MEPC]);
     }
-    if (f3 === 0 || f3 === 4) return emulated(c, w); // ECALL, EBREAK, SRET, WFI, ... and the reserved f3 = 4
-    const writes = (f3 & 3) === 1 || rs1 !== 0; // CSRRS/CSRRC and the immediate forms skip the write when rs1 is 0
-    if (n >> 10 === 3 && writes) return emulated(c, w); // read-only CSR: throws
-    const old = state.csr[n] | 0;
-    const src = f3 & 4 ? rs1 : c.regs[rs1]; // read before rd is written, so rd == rs1 works
-    if (writes) state.csr[n] = [src, old | src, old & ~src][(f3 & 3) - 1];
-    c.regs[rd] = old;
+    try {
+      emulated(c, w);
+    } catch (e) {
+      if (!(e instanceof IllegalInstructionError && w >> 12 & 3)) throw e; // funct3 1-3 and 5-7 are Zicsr
+      trap(c, 2);
+    }
   });
 
-  cpu.ecall = (c, w) => {
-    state.csr[MEPC] = c.pc;
-    state.csr[MCAUSE] = w >> 20 ? 3 : 8; // EBREAK : ECALL from U-mode (MPP is 0 after the start-up code)
-    jump(state.csr[MTVEC] & ~3); // direct mode: the low two bits are the mode, not the address
-  };
+  cpu.ecall = (c, w) => trap(c, w >> 20 ? 3 : 8); // EBREAK : ECALL from U-mode (MPP is 0 after the start-up code)
   return state;
 }
 

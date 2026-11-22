@@ -15,7 +15,9 @@
 // It sees cpu.pc on the instruction itself. If it returns, step() moves pc past
 // the instruction; if it throws, the error escapes and pc stays put. With no hook
 // the instruction is illegal. Of all SYSTEM words only those two exact encodings
-// are legal: CSR instructions, MRET, WFI and every stray bit are rejected first.
+// are legal: MRET, WFI and every stray bit are rejected first. The CSR instructions
+// (funct3 1 to 3 and 5 to 7) are Zicsr, covered in zicsr.test.mjs; the words here
+// name CSRs 0 and 1, which are not implemented, so they stay illegal.
 //
 // Every case builds a real Bus and Cpu, writes the word into RAM and runs it
 // through cpu.step(). Words are literal hex from the spec, checked against the bit
@@ -221,9 +223,8 @@ test('the riscv-tests pass tail runs five steps to the hook, then execution cont
 
 // --- illegal SYSTEM words -----------------------------------------------------
 
-test('CSR instructions, MRET, SRET, WFI, SFENCE.VMA and every funct3 other than 0 are illegal and never reach the hook', () => {
+test('MRET, SRET, WFI, SFENCE.VMA and every funct3 other than 0 on the unimplemented CSRs 0 and 1 are illegal and never reach the hook', () => {
   for (const word of [
-    0xf1402573, 0x30529073,
     0x30200073, 0x10200073, 0x10500073, 0x12000073,
     0x00001073, 0x00002073, 0x00003073, 0x00004073, 0x00005073, 0x00006073, 0x00007073,
     0x00101073,

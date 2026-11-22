@@ -2,7 +2,7 @@
 //
 // Three layers, in file order:
 //   1. Self-tests of the harness (always run): the ELF loader on hand-built ELFs,
-//      and the CSR/MRET/trap stub in rvtest-env.mjs on single instruction words.
+//      and the MRET/trap stub in rvtest-env.mjs on single instruction words.
 //   2. The run loop and the named rv32ui-p, rv32um-p and rv32ua-p tests, which need the ELFs
 //      that `make riscv-tests` builds into build/riscv-tests (override: RVT_DIR).
 //   3. Mutation checks: break one instruction in the emulator from the outside and
@@ -102,11 +102,10 @@ test('loadElf throws for a segment that starts below RAM or ends past it', () =>
   }
 });
 
-// --- CSR, MRET and trap stub --------------------------------------------------
+// --- MRET and trap stub -------------------------------------------------------
 
 const PC = RAM_BASE + 0x400;
-const MSCRATCH = 0x340, MEPC = 0x341, MCAUSE = 0x342, MTVEC = 0x305;
-const csrOp = (f3, rd, rs1, csr) => ((csr << 20 | rs1 << 15 | f3 << 12 | rd << 7 | 0x73) >>> 0);
+const MEPC = 0x341, MCAUSE = 0x342, MTVEC = 0x305;
 
 function envAt(word) {
   const bus = new Bus(4096), cpu = new Cpu(bus);
@@ -115,8 +114,7 @@ function envAt(word) {
   cpu.pc = PC;
   bus.ram.set([word & 0xff, word >>> 8 & 0xff, word >>> 16 & 0xff, word >>> 24 & 0xff], 0x400);
   for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
-  state.csr[MSCRATCH] = 0x0f0f;
-  return { cpu, state, before: Int32Array.from(cpu.regs) };
+  return { cpu, state, before: Int32Array.from(cpu.regs), cBefore: Int32Array.from(cpu.c) };
 }
 
 // Every register keeps its preset except those in `changed`; x0 stays zero.
@@ -127,38 +125,9 @@ function assertRegs(cpu, before, changed, label) {
   }
 }
 
-test('CSR instructions read-modify-write: old value to rd, new value by funct3, uimm and rs1 read before rd is written', () => {
-  const rows = [
-    ['csrrw x6,mscratch,x5', csrOp(1, 6, 5, MSCRATCH), 6, 0x0f0f, 0x1005],
-    ['csrrs x6,mscratch,x5', csrOp(2, 6, 5, MSCRATCH), 6, 0x0f0f, 0x1f0f],
-    ['csrrc x6,mscratch,x5', csrOp(3, 6, 5, MSCRATCH), 6, 0x0f0f, 0x0f0a],
-    ['csrrwi x6,mscratch,5', csrOp(5, 6, 5, MSCRATCH), 6, 0x0f0f, 5],
-    ['csrrsi x6,mscratch,0x10', csrOp(6, 6, 0x10, MSCRATCH), 6, 0x0f0f, 0x0f1f],
-    ['csrrci x6,mscratch,3', csrOp(7, 6, 3, MSCRATCH), 6, 0x0f0f, 0x0f0c],
-    ['csrrw x5,mscratch,x5 (rd == rs1)', csrOp(1, 5, 5, MSCRATCH), 5, 0x0f0f, 0x1005],
-    ['csrrw x0,mscratch,x5', csrOp(1, 0, 5, MSCRATCH), 0, 0, 0x1005],
-    ['csrr a0,mhartid', 0xf1402573, 10, 0, 0x0f0f],
-  ];
-  for (const [label, word, rd, rdValue, csrAfter] of rows) {
-    const { cpu, state, before } = envAt(word);
-    cpu.step();
-    assertRegs(cpu, before, rd ? { [rd]: rdValue } : {}, label);
-    assert.strictEqual(cpu.pc, PC + 4, label + ' pc');
-    assert.equal(state.csr[MSCRATCH] >>> 0, csrAfter, label + ' mscratch');
-  }
-});
-
-test('an unset CSR reads as 0 (csrrs with rs1 = x0 reads it)', () => {
-  const { cpu, state, before } = envAt(csrOp(2, 6, 0, 0x7c0));
-  cpu.step();
-  assertRegs(cpu, before, { 6: 0 }, 'csrrs x6,0x7c0,x0');
-  assert.strictEqual(cpu.pc, PC + 4);
-  assert.equal(state.csr[0x7c0] | 0, 0);
-});
-
 test('MRET jumps to mepc, sets the mret flag and changes no register', () => {
   const { cpu, state, before } = envAt(0x30200073);
-  state.csr[MEPC] = RAM_BASE + 0x800;
+  cpu.c[MEPC] = RAM_BASE + 0x800;
   assert.strictEqual(state.mret, false);
   cpu.step();
   assert.strictEqual(cpu.pc, RAM_BASE + 0x800);
@@ -166,32 +135,53 @@ test('MRET jumps to mepc, sets the mret flag and changes no register', () => {
   assertRegs(cpu, before, {}, 'mret');
 });
 
-test('ECALL and EBREAK save their own address in mepc, set mcause 8 and 3, and jump to mtvec with the mode bits masked', () => {
+test('ECALL and EBREAK save their own address in mepc, set mcause 8 and 3, and jump to mtvec', () => {
   for (const [label, word, cause] of [['ecall', 0x00000073, 8], ['ebreak', 0x00100073, 3]]) {
     const { cpu, state, before } = envAt(word);
-    state.csr[MTVEC] = ((RAM_BASE + 0x800) | 1) >>> 0;
+    cpu.c[MTVEC] = RAM_BASE + 0x800;
     cpu.step();
-    assert.strictEqual(state.csr[MEPC] >>> 0, PC, label + ' mepc');
-    assert.equal(state.csr[MCAUSE], cause, label + ' mcause');
+    assert.strictEqual(cpu.c[MEPC] >>> 0, PC, label + ' mepc');
+    assert.equal(cpu.c[MCAUSE], cause, label + ' mcause');
     assert.strictEqual(cpu.pc, RAM_BASE + 0x800, label + ' pc');
     assertRegs(cpu, before, {}, label);
     assert.strictEqual(state.mret, false, label + ' must not set mret');
   }
 });
 
-test('SYSTEM words the stub does not handle stay illegal and change no register, CSR or pc', () => {
+test('a Zicsr word the emulator rejects traps to mtvec with mcause 2, saves its own address in mepc and changes nothing else', () => {
+  const words = [
+    0xc0001073, // unimp
+    0xf142a073, // csrrs x0,mhartid,x5 writes a read-only CSR
+    0x18005073, // csrrwi x0,satp,0
+    0x3b029073, // csrw pmpaddr0,x5
+    0x30205073, // csrrwi x0,medeleg,0
+    0x74445073, // csrrwi x0,mnstatus,0
+  ];
+  for (const word of words) {
+    const { cpu, state, before, cBefore } = envAt(word);
+    const label = '0x' + word.toString(16);
+    cpu.c[MTVEC] = RAM_BASE + 0x800;
+    cBefore[MTVEC] = cpu.c[MTVEC];
+    cBefore[MEPC] = PC;
+    cBefore[MCAUSE] = 2;
+    cpu.step();
+    assert.strictEqual(cpu.pc, RAM_BASE + 0x800, label + ' pc');
+    assertRegs(cpu, before, {}, label);
+    assert.deepEqual(cpu.c, cBefore, label + ' CSR file');
+    assert.strictEqual(state.mret, false, label + ' must not set mret');
+  }
+});
+
+test('SYSTEM words that are not Zicsr, ECALL, EBREAK or MRET stay illegal and change no register, CSR or pc', () => {
   const words = [
     0x00004073, // funct3 4 is reserved
     0x10200073, // sret
     0x10500073, // wfi
     0x302000f3, // mret with rd = x1
     0x000000f3, // ecall with rd = x1
-    0xc0001073, // unimp: csrrw x0, cycle, x0 writes a read-only CSR
-    0xf142a073, // csrrs x0, mhartid, x5 writes a read-only CSR
   ];
   for (const word of words) {
-    const { cpu, state, before } = envAt(word);
-    const csrBefore = { ...state.csr };
+    const { cpu, before, cBefore } = envAt(word);
     const label = '0x' + word.toString(16);
     assert.throws(() => cpu.step(), (e) => {
       assert.ok(e instanceof IllegalInstructionError, label + ' error type, got ' + e);
@@ -201,7 +191,7 @@ test('SYSTEM words the stub does not handle stay illegal and change no register,
     }, label);
     assert.deepEqual(cpu.regs, before, label + ' registers');
     assert.strictEqual(cpu.pc, PC, label + ' pc');
-    assert.deepEqual(state.csr, csrBefore, label + ' CSRs');
+    assert.deepEqual(cpu.c, cBefore, label + ' CSRs');
   }
 });
 
@@ -242,7 +232,7 @@ needsBuild('rv32ui-p-simple runs to a pass: entry at the link address, tohost on
 
 needsBuild('the step limit stops a run that is too short and a hart that spins in RISCV_MULTICORE_DISABLE', () => {
   assert.throws(() => run(elf('simple'), () => {}, 50), /step limit 50 reached/);
-  assert.throws(() => run(elf('simple'), (cpu, s) => { s.csr[0xf14] = 1; }, 10000), /step limit 10000 reached/);
+  assert.throws(() => run(elf('simple'), (cpu) => { cpu.c[0xf14] = 1; }, 10000), /step limit 10000 reached/);
 });
 
 for (const suite of SUITES) {
@@ -282,6 +272,14 @@ needsBuild('a BLT that is never taken lets CHECK_XLEN fake a pass before MRET, a
   assert.equal(r.tohost, 1);
   assert.equal(r.mret, false);
   assert.equal(passed(r), false);
+});
+
+// csrw mtvec does nothing, so the start-up code's first guarded write traps to mtvec 0.
+const csrwMtvecIsNop = wrap(0x73, (real, c, w) => { if (w >>> 20 !== 0x305 || (w >> 12 & 7) !== 1) real(c, w); });
+
+needsBuild('a csrw mtvec that does nothing makes the start-up code trap to address 0 and run(rv32ui-p-simple) throw', () => {
+  assert.ok(passed(run(elf('simple'))), 'the unbroken run passes');
+  assert.throws(() => run(elf('simple'), csrwMtvecIsNop));
 });
 
 // DIV by zero writes 0 instead of -1, so rv32um-p-div fails at its x/0 cases.
