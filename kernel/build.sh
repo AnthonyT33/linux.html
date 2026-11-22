@@ -59,8 +59,10 @@ k tinyconfig
 cd "$KB/out"
 "$KB/src/scripts/kconfig/merge_config.sh" -m -O "$KB/out" "$KB/out/.config" "$HERE/config.fragment"
 k olddefconfig
-# A CRLF fragment (a Windows checkout) can carry its CRs into .config; drop them
-# so the check below and build/kernel/config see plain LF lines.
+# Safeguard: real kconfig strips CRs and writes .config fresh, so this is a no-op
+# there, but a .config that kconfig did not write (a stub, a future tool) may carry
+# a CRLF fragment's CRs; drop them so the check below and build/kernel/config see
+# plain LF lines.
 tr -d '\r' < .config > .config.nocr && mv .config.nocr .config
 
 # olddefconfig silently drops an option whose dependencies are unmet, so check

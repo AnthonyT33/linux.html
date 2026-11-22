@@ -167,7 +167,7 @@ Env overrides, all of them test hooks: `KERNEL_BUILD` (default `/kbuild`), and `
   WHEN it runs THEN:
   - (a) to (e), 1 test each: exit is non-zero within the timeout; the combined output has the exact line `build.sh: patch <failing file name> failed` (`0002-dup.patch` for (d)); the make log is empty; `build/kernel/Image` does not exist; and a second, unchanged run fails the same way.
   - (f) Recovery: after (a), `0001-bad.patch` is replaced by 0001 and a src marker is planted. WHEN it runs THEN exit 0, the marker is gone, and the inserted lines are exactly `two`.
-- **B9 fragment check (5 tests).** Each case changes only `FAKE_OLDDEF`:
+- **B9 fragment check (5 tests planned; round 1 and 2 of review added B9f to B9q, 16 in all, for an unterminated last line, malformed or CRLF fragment lines and the symbol-name rule).** Each case changes only `FAKE_OLDDEF`:
   - (a) no edit: exit 0;
   - (b) the edit deletes `CONFIG_LHTML_A=y`: non-zero exit, with the line `build.sh: config.fragment: CONFIG_LHTML_A=y not in final .config`;
   - (c) the edit rewrites `CONFIG_LHTML_N=1` as `CONFIG_LHTML_N=10`: non-zero, naming `CONFIG_LHTML_N=1`;
@@ -190,7 +190,7 @@ Env overrides, all of them test hooks: `KERNEL_BUILD` (default `/kbuild`), and `
 - **R2 warm real build (1 test).** A second run in the same dir exits 0. Its output has no line starting `  CC ` except `init/version.o` and `init/version-timestamp.o`, which kbuild rebuilds on every run (6.18 `init/Makefile` rebuilds both from FORCE'd `utsversion*.h`, which carry a timestamp; found in the real build, so OQ7's send-back rule does not apply to them). `Image` is byte-identical to R1's. The time line is a diagnostic.
 
 **Planned tests:**
-- `test-build.sh`, default: 24 (B1 2, B2 1, B3 1, B4 2, B5 2, B6 1, B7 1, B8 6, B9 5, B10 2, B11 1).
+- `test-build.sh`, default: 24 at first, 36 after review (B1 2, B2 1, B3 1, B4 2, B5 2, B6 1, B7 1, B8 6, B9 5, B10 2, B11 1).
 - `test-build.sh`, opt-in: 2.
 - `makefile-test.sh`: 4.
 
@@ -269,3 +269,7 @@ Env overrides, all of them test hooks: `KERNEL_BUILD` (default `/kbuild`), and `
 - **Emulator (12,288 B budget): 0 B (0%).** The inspector and page rows are unchanged.
 - **Tooling (not shipped):** `build.sh` about 40 to 60 lines, `test-build.sh` about 200 to 280, the Makefile +4, versions.sh +5, the Dockerfile +4. The image grows by the four packages, roughly 10 to 20 MB.
 - **Cut first if anything must give:** the Image size in the time line, then the `build/kernel/config` copy (R1 and B9(e) would then read `out/.config`). The stamp rule, the fragment check and the stale-output rule stay.
+
+## Amendments after review (orchestrator)
+- Fragment lines are now classified: blank, `#` alone and `# ` comments are skipped; `CONFIG_X=v` and exactly `# CONFIG_X is not set` (symbol `[A-Za-z0-9_]`, non-empty) are checked against the final `.config`; every other line (including `#foo`, `# CONFIG_X=y`, a not-set line with extra spaces, indented lines) fails with `build.sh: config.fragment: <line> is not a CONFIG_ line`. Kconfig would ignore some of these; failing loudly is deliberate so a typo cannot pass silently. This supersedes OQ8's "comment lines are ignored".
+- An unterminated last line is checked; one trailing CR per line is stripped.
