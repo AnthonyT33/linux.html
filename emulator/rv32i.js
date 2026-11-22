@@ -153,10 +153,10 @@ const arith = (cpu, word) => {
   // So 0x21 is illegal, and SLLI with 0x20 falls out of the same rule.
   // Checked before the write so an illegal word changes nothing.
   (isOp || funct3 % 4 == 1) && funct7 > !!isOp && (funct7 & 95 || funct3 % 5) && illegal(cpu, word);
-  // `isOp >> 2 & funct7 << 3` is 8 for an OP word with funct7 bit 0 set,
+  // `funct7 % 2 * isOp / 4` is 8 for an OP word with funct7 bit 0 set,
   // which the check leaves only for 0x01, and 0 in OP-IMM, where those bits
   // are immediate. In OP-IMM funct3 0 (ADDI), bit 30 is not SUB either.
-  regs[word >> 7 & 31] = alu[funct3 | isOp >> 2 & funct7 << 3](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
+  regs[word >> 7 & 31] = alu[funct3 | funct7 % 2 * isOp / 4](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
 };
 
 // LUI (0x37) and AUIPC (0x17) differ only in opcode bit 5: AUIPC adds the

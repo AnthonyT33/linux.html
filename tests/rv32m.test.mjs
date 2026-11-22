@@ -108,6 +108,7 @@ test('mulh, mulhsu and mulhu give the high 32 bits under three different signedn
     [0x80000000, 0x80000000, 0x40000000, 0xc0000000, 0x40000000],
     [0x80000000, 0x7fffffff, 0xc0000000, 0xc0000000, 0x3fffffff],
     [0x80000001, 0x7fffffff, 0xc0000000, 0xc0000000, 0x3fffffff], // low word nonzero: a floor of the double goes wrong here
+    [0x00200001, 0xfffffffd, 0xffffffff, 0x00200000, 0x00200000], // the double a*b - low is inexact here: only rounding (not truncation) gives the right high word
   ];
   rows.forEach(([x2, x3, mulh, mulhsu, mulhu], i) => {
     const regs = { 2: x2, 3: x3 }, label = 'row r' + (i + 1);
