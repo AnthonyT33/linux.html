@@ -299,9 +299,8 @@ test('x0 reads as 0 for the next instruction even after an instruction aimed a w
 
 // --- illegal encodings ------------------------------------------------------
 
-test('OP rejects funct7 values RV32I leaves undefined, including M-extension funct7 0x01', () => {
+test('OP rejects funct7 values RV32I leaves undefined', () => {
   const rows = [ // [funct3, funct7]
-    [ADD, 0x01], [AND, 0x01], // mul, remu
     [SLL, 0x20], [SLT, 0x20], [SLTU, 0x20], [XOR, 0x20], [OR, 0x20], [AND, 0x20], // 0x20 is only for sub and sra
     [ADD, 0x40], // bit 31 set: the word must still be reported unsigned
     [ADD, 0x21],
@@ -312,7 +311,7 @@ test('OP rejects funct7 values RV32I leaves undefined, including M-extension fun
 });
 
 test('an illegal OP word leaves a pre-set rd, every other register and pc unchanged', () => {
-  checkIllegal(0x023100b3, { regs: { 1: 0x5a5a5a5a, 2: 6, 3: 7 } }); // mul x1,x2,x3
+  checkIllegal(0x423100b3, { regs: { 1: 0x5a5a5a5a, 2: 6, 3: 7 } }); // funct7 0x21, a mul with bit 30 set
 });
 
 test('OP-IMM shifts reject funct7 values other than 0 (and 0x20 for right shifts)', () => {

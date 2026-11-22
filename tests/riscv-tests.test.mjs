@@ -1,14 +1,14 @@
-// The official riscv-tests rv32ui "p" suite against our emulator (issue #20).
+// The official riscv-tests rv32ui and rv32um "p" suites against our emulator (issues #20, #23).
 //
 // Three layers, in file order:
 //   1. Self-tests of the harness (always run): the ELF loader on hand-built ELFs,
 //      and the CSR/MRET/trap stub in rvtest-env.mjs on single instruction words.
-//   2. The run loop and the 42 named rv32ui-p tests, which need the ELFs that
-//      `make riscv-tests` builds into build/riscv-tests (override: RVT_DIR).
+//   2. The run loop and the named rv32ui-p and rv32um-p tests, which need the ELFs
+//      that `make riscv-tests` builds into build/riscv-tests (override: RVT_DIR).
 //   3. Mutation checks: break one instruction in the emulator from the outside and
 //      show the harness notices, and only for the instruction that is broken.
 //
-// Without the build output the tests of layers 2 and 3 fail when LHTML_IN_CONTAINER=1
+// Without a suite's build output that suite's tests of layers 2 and 3 fail when LHTML_IN_CONTAINER=1
 // (every container run of make sets it, so a missing build can never pass silently)
 // and are skipped on a developer's host.
 
@@ -205,28 +205,29 @@ test('SYSTEM words the stub does not handle stay illegal and change no register,
   }
 });
 
-// --- Run loop and the rv32ui-p suite ------------------------------------------
+// --- Run loop and the rv32ui-p and rv32um-p suites ----------------------------
 
 const RVT_DIR = process.env.RVT_DIR ? resolve(process.env.RVT_DIR) : fileURLToPath(new URL('../build/riscv-tests', import.meta.url));
-const MAKEFRAG = RVT_DIR + '/src/isa/rv32ui/Makefrag';
+const SUITES = ['rv32ui', 'rv32um'];
+const makefrag = (suite) => RVT_DIR + '/src/isa/' + suite + '/Makefrag';
 const MISSING = 'riscv-tests build output not found in ' + RVT_DIR + ': run make riscv-tests';
-const elf = (name) => readFileSync(RVT_DIR + '/rv32ui-p-' + name);
+const elf = (name, suite = 'rv32ui') => readFileSync(RVT_DIR + '/' + suite + '-p-' + name);
 const wrap = (opcode, patch) => (cpu) => { const real = cpu.handlers[opcode]; cpu.register(opcode, (c, w) => patch(real, c, w)); };
 
-// A test that needs the build: runs normally, fails in the container, or is skipped on a host.
-function needsBuild(name, fn) {
-  if (existsSync(MAKEFRAG)) return test(name, fn);
+// A test that needs a suite's build: runs normally, fails in the container, or is skipped on a host.
+function needsBuild(name, fn, suite = 'rv32ui') {
+  if (existsSync(makefrag(suite))) return test(name, fn);
   if (process.env.LHTML_IN_CONTAINER === '1') return test(name, () => assert.fail(MISSING));
   test(name, { skip: MISSING }, fn);
 }
 
-// Upstream's list of base-instruction tests: rv32ui_sc_tests in the verified Makefrag.
-const names = existsSync(MAKEFRAG)
-  ? readFileSync(MAKEFRAG, 'utf8').replace(/\\\r?\n/g, ' ').match(/^rv32ui_sc_tests\s*=(.*)$/m)[1].trim().split(/\s+/)
+// Upstream's list of tests per suite: <suite>_sc_tests in the verified Makefrag.
+const namesOf = (suite) => existsSync(makefrag(suite))
+  ? readFileSync(makefrag(suite), 'utf8').replace(/\\\r?\n/g, ' ').match(new RegExp('^' + suite + '_sc_tests\\s*=(.*)$', 'm'))[1].trim().split(/\s+/)
   : [];
 
-// Name to reason. Empty: every rv32ui-p test is expected to pass.
-const EXCLUDED = {};
+// Suite, then name, to reason. Empty: every test is expected to pass.
+const EXCLUDED = { rv32ui: {}, rv32um: {} };
 
 needsBuild('rv32ui-p-simple runs to a pass: entry at the link address, tohost on a 4 KiB boundary above it', () => {
   const r = run(elf('simple'));
@@ -244,22 +245,24 @@ needsBuild('the step limit stops a run that is too short and a hart that spins i
   assert.throws(() => run(elf('simple'), (cpu, s) => { s.csr[0xf14] = 1; }, 10000), /step limit 10000 reached/);
 });
 
-if (existsSync(MAKEFRAG)) {
-  for (const name of names) {
-    const title = 'rv32ui-p-' + name;
-    if (name in EXCLUDED) { test(title, { skip: EXCLUDED[name] }, () => {}); continue; }
-    test(title, () => {
-      const r = run(elf(name));
-      assert.ok(passed(r), 'tohost ' + r.tohost + ' (failing case ' + (r.tohost >>> 1) + '), mret ' + r.mret);
-    });
-  }
-} else needsBuild('rv32ui-p-* (all 42 tests)', () => {});
+for (const suite of SUITES) {
+  if (existsSync(makefrag(suite))) {
+    for (const name of namesOf(suite)) {
+      const title = suite + '-p-' + name;
+      if (name in EXCLUDED[suite]) { test(title, { skip: EXCLUDED[suite][name] }, () => {}); continue; }
+      test(title, () => {
+        const r = run(elf(name, suite));
+        assert.ok(passed(r), 'tohost ' + r.tohost + ' (failing case ' + (r.tohost >>> 1) + '), mret ' + r.mret);
+      });
+    }
+  } else needsBuild(suite + '-p-* (all tests)', () => {}, suite);
 
-needsBuild('the Makefrag test names equal the isa/rv32ui sources listed in SHA256SUMS', () => {
-  const sums = readFileSync(new URL('../tools/riscv-tests/SHA256SUMS', import.meta.url), 'utf8');
-  const listed = [...sums.matchAll(/^[0-9a-f]{64} {2}isa\/rv32ui\/(\S+)\.S$/gm)].map((m) => m[1]);
-  assert.deepEqual([...names].sort(), listed.sort());
-});
+  needsBuild('the ' + suite + ' Makefrag test names equal the isa/' + suite + ' sources listed in SHA256SUMS', () => {
+    const sums = readFileSync(new URL('../tools/riscv-tests/SHA256SUMS', import.meta.url), 'utf8');
+    const listed = [...sums.matchAll(new RegExp('^[0-9a-f]{64} {2}isa/' + suite + '/(\\S+)\\.S$', 'gm'))].map((m) => m[1]);
+    assert.deepEqual([...namesOf(suite)].sort(), listed.sort());
+  }, suite);
+}
 
 // --- Mutation checks ----------------------------------------------------------
 
@@ -280,3 +283,19 @@ needsBuild('a BLT that is never taken lets CHECK_XLEN fake a pass before MRET, a
   assert.equal(r.mret, false);
   assert.equal(passed(r), false);
 });
+
+// DIV by zero writes 0 instead of -1, so rv32um-p-div fails at its x/0 cases.
+const divByZeroIsZero = wrap(0x33, (real, c, w) => {
+  const rd = w >> 7 & 31;
+  if (w >>> 25 !== 1 || (w >> 12 & 7) !== 4 || c.regs[w >> 20 & 31] !== 0) return real(c, w);
+  if (rd) c.regs[rd] = 0;
+});
+
+needsBuild('a DIV by zero that gives 0 fails rv32um-p-div and leaves mul and rem passing', () => {
+  const r = run(elf('div', 'rv32um'), divByZeroIsZero);
+  assert.equal(r.mret, true);
+  assert.equal(r.tohost % 2, 1);
+  assert.ok(r.tohost > 1, 'tohost ' + r.tohost);
+  assert.equal(passed(r), false);
+  for (const control of ['mul', 'rem']) assert.ok(passed(run(elf(control, 'rv32um'), divByZeroIsZero)), control + ' must still pass');
+}, 'rv32um');
