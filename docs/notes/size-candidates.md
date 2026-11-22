@@ -53,3 +53,10 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - Let the document scroll instead of the `<pre>` (drop `height:100vh;overflow:auto`, use `scrollTo(0,1e9)`): about 28 B raw. Breaks the spec contract "own overflow:auto" and the P3 stub; revisit with the inspector layout in #39.
 - `<pre id=p>` named access instead of `document.body.firstChild`: about 22 B. Fragile once #38 inlines and mangles.
 - Known limit: line length is unbounded (a guest can grow one string with no LF or with thousands of TABs); cap it only if the inspector shows a real problem.
+
+## Declined in #37 (run loop)
+- `MessageChannel` instead of `setTimeout(0)` for yields: avoids the 4 ms nested-timer floor (about 17% of busy throughput) but costs about 40 B and a second code path; revisit only if G2 shows a visible slowdown.
+- `"UDRL".indexOf` arrow table: 1 B smaller minified, 15 B worse gzipped.
+- Making `s` a global and setting the handlers outside `boot` (-2 B): a keydown before `boot` would throw a ReferenceError.
+- Moving the 20 ms slice into the default (`t = now() + 20`): 0 B net.
+- Known limits: on non-Latin layouts Ctrl+V and Ctrl+C map to the wrong control codes (`e.key` is not ASCII; `e.code` would fix it for about 15 B); Ctrl+Space, Ctrl+/ and Ctrl+? go to the browser; a hidden tab pauses the guest (the browser throttles timers; guest time is step-driven, so nothing jumps on return).

@@ -155,6 +155,15 @@ Tried and rejected: template literal with newline separators (+20 B, terser esca
 - Page: `color-scheme:dark` for a dark canvas and light text is 9 B shorter than `background` plus `color`; `join` as a tagged template; `scrollTop = 1e9` relies on the browser clamping to the end; no explanatory comments in the page (they go in `web/README.md`: the page measure is raw bytes).
 Costs: the ternary chain is dense (every trick has a comment); unspecified bytes (0x7F to 0xFF, parameters on H and J) behave however the cheapest code does.
 
+### The run loop in 572 B: spare parameters and chained comparisons (#37)
+`web/loop.js` is 572 B minified (421 gzipped); the template grew from 289 to 484 B raw; the emulator additions are +21 B (WFI flag +5, CLINT `r` +8, `timer` in `machine()` +8).
+- State lives in spare parameters of `loop` (`s`, `id`, the cpu and timer aliases, `go`), so callers must pass exactly the documented arguments. `send` keeps its loop variable as a spare parameter too, so the template can write `s(k, e.preventDefault())` (-2 B).
+- The batch test is one chained comparison: `now() - t < 20 > (m.stopped | c.w)`. `stopped | w` is 0 or at least 1 and only `true > 0` holds, so it replaces `!m.stopped && !c.w && ...` (-2 B). It relies on `stopped` and `w` being numbers.
+- `/v/i.test(k)` unanchored (-2 B): no mapped key name contains a v. The flags are combined with bitwise `|` and `&` (-2 B).
+- WFI sets `cpu.w` and the loop reads it once per 1024-step sub-batch; the idle sleep is the CLINT's own `mtimecmp - mtime` (`timer.r`), computed inside the existing MTIP test, so it costs 8 B and the hot loop is unchanged.
+- The Ctrl guard is one ternary: `e.ctrlKey > e.altKey ? k > "?" && char : k` (+8 B), and AltGr still types.
+Costs: spare parameters and numeric-typed flags are load-bearing, and the page-global `k` in the template (+1 B to make it local) can clash with inlined code in #38.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
