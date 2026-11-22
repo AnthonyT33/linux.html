@@ -13,13 +13,11 @@ import { MemoryAccessError, hex } from '../emulator/memory.js';
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const html = () => read('../web/template.html');
 
-const FORBIDDEN = ['src', 'href', 'url(', '@import', 'import', 'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'http:', 'https:', '<link', '<iframe', '<img', '<object', '<embed'];
-const externals = text => FORBIDDEN.filter(f => text.toLowerCase().includes(f.toLowerCase()));
-
-test('P1 the page names no external resource, and the checker flags each kind', () => {
-  assert.deepStrictEqual(externals(html()), []);
+test('P1 the page has no netcheck finding, and the checker flags each kind of external load', async () => {
+  const { netcheck } = await import('../tools/netcheck.js');
+  assert.deepStrictEqual(netcheck(html()), []);
   for (const bad of ['<script src=a.js>', '<link href=x.css>', 'body{background:url(x.png)}', '@import "x.css"', 'import("./term.js")', 'fetch("x")', '<img src=x>', 'new XMLHttpRequest', '<a href="https://x">']) {
-    assert.notDeepStrictEqual(externals(bad), [], bad);
+    assert.notDeepStrictEqual(netcheck(bad), [], bad);
   }
 });
 

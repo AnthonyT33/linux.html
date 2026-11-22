@@ -188,7 +188,7 @@ needsTerser('K4 the output is printable ASCII and LF only, has one script that e
 function tree(eol) {
   const root = mkdtempSync(join(work, 'tree-'));
   mkdirSync(join(root, 'tools'));
-  cpSync(join(REPO, 'tools', 'pack.js'), join(root, 'tools', 'pack.js'));
+  for (const f of ['pack.js', 'netcheck.js']) if (existsSync(join(REPO, 'tools', f))) cpSync(join(REPO, 'tools', f), join(root, 'tools', f));
   cpSync(join(REPO, 'package.json'), join(root, 'package.json'));
   cpSync(join(REPO, 'emulator'), join(root, 'emulator'), { recursive: true });
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
@@ -224,12 +224,13 @@ needsTerser('K5 the output is deterministic and does not depend on the line endi
 });
 
 needsTerser('K6 a build that cannot succeed exits non-zero with a message, writes no OUT and leaves an existing OUT alone', { timeout: 120000 }, () => {
-  const fails = (what, root, edit, { out = join(root, 'linux.html'), before, inputFiles } = {}) => {
+  const fails = (what, root, edit, { out = join(root, 'linux.html'), before, inputFiles, mention } = {}) => {
     edit?.(root);
     if (before !== undefined) writeFileSync(out, before);
     const r = packIn(root, out, inputFiles);
     assert.notEqual(r.status, 0, `${what}: exit ${r.status}`);
     assert.ok(r.stderr.trim().length > 0, `${what}: no message on stderr`);
+    if (mention) assert.ok(r.stderr.includes(mention), `${what}: stderr does not include ${mention}: ${r.stderr}`);
     if (before === undefined) assert.ok(!existsSync(out), `${what}: OUT was written`);
     else assert.equal(readFileSync(out, 'utf8'), before, `${what}: OUT was changed`);
   };
@@ -249,6 +250,12 @@ needsTerser('K6 a build that cannot succeed exits non-zero with a message, write
   assert.equal(plain.status, 0, `an extra single-line named import must pack: ${plain.stderr}`);
   fails('an import with `as` in machine.js', tree('\n'), append('emulator/machine.js', "\nimport { Bus as B } from './memory.js';\n"));
   fails('an import with `as` over an existing OUT', tree('\n'), append('emulator/machine.js', "\nimport { hex as h } from './memory.js';\n"), { before: 'old' });
+  const comment = (root) => {
+    const p = join(root, 'web', 'template.html');
+    writeFileSync(p, readFileSync(p, 'utf8').replace('<script>', '<script>/* see https://x.example/ */'));
+  };
+  fails('a URL in a comment of the template (terser strips it from the output)', tree('\n'), comment, { before: 'old', mention: 'https://x.example' });
+  fails('a URL in a statement of loop.js (the template is clean)', tree('\n'), append('web/loop.js', "\nself.u = 'https://x.example/';\n"), { before: 'old', mention: 'https://x.example' });
   const missing = tree('\n');
   fails('a missing IMAGE', missing, undefined, { inputFiles: [join(missing, 'no-such-image'), inputs(missing)[1]] });
 });
@@ -263,5 +270,7 @@ needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments,
   assert.equal(rows.dtb, 1536);
   assert.equal(rows.image, image.length);
   onePass(readFileSync(out), image, dtb, { zlibCap: true });
+  const { netcheck } = await import('../tools/netcheck.js');
+  assert.deepStrictEqual(netcheck(readFileSync(out, 'latin1')), [], 'the reference output has a netcheck finding');
   await roundTrip(out, image, dtb);
 });
