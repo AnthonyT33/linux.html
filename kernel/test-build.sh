@@ -57,15 +57,17 @@ chmod +x "$G/merge_config.sh"
 # make stand-in: logs one normalised line per call, then acts on its one target.
 cat > "$G/bin/make" <<'EOF'
 #!/bin/sh
-dir=.; o=; arch=${ARCH-}; cross=${CROSS_COMPILE-}; target=; cnt=0; prev=
+dir=.; o=; arch=${ARCH-}; cross=${CROSS_COMPILE-}; target=; cnt=0; prev=; jobs=
 for a in "$@"; do
   if [ "$prev" = -C ]; then dir=$a; prev=; continue; fi
-  if [ "$prev" = -j ]; then prev=; case $a in [0-9]*) continue;; esac; fi
+  if [ "$prev" = -j ]; then prev=; case $a in [0-9]*) jobs=$a; continue;; esac; fi
   case $a in
     -C) prev=-C;;
     -C?*) dir=${a#-C};;
     --directory=*) dir=${a#--directory=};;
     -j) prev=-j;;
+    -j?*) jobs=${a#-j};;
+    --jobs=*) jobs=${a#--jobs=};;
     -*) ;;
     O=*) o=${a#O=};;
     ARCH=*) arch=${a#ARCH=};;
@@ -75,7 +77,7 @@ for a in "$@"; do
   esac
 done
 wd=$(cd "$dir" && pwd -P) || exit 3
-echo "make $target dir=$wd O=$o ARCH=$arch CROSS_COMPILE=$cross n=$cnt" >> "$FAKE_LOG"
+echo "make $target dir=$wd O=$o ARCH=$arch CROSS_COMPILE=$cross n=$cnt jobs=$jobs" >> "$FAKE_LOG"
 if [ "${FAKE_FAIL-}" = "$target" ]; then exit 2; fi
 case $target in
   tinyconfig)
@@ -176,7 +178,7 @@ newcase() {  # a fresh copy of kernel/ in its own temp tree, outputs in $R/build
   mkdir -p "$K"
   cp -p "$HERE/build.sh" "$HERE/fetch.sh" "$K/" 2>/dev/null
   mkver "$K/VERSION" 9.9.9 "$sha9"
-  printf '# comment line\nCONFIG_LHTML_A=y\nCONFIG_LHTML_N=1\n# CONFIG_LHTML_OFF is not set\n\n' > "$K/config.fragment"
+  printf '# comment line\n#\nCONFIG_LHTML_A=y\nCONFIG_LHTML_N=1\n# CONFIG_LHTML_OFF is not set\n\n' > "$K/config.fragment"
   : > "$T/calls.log"; : > "$T/wget.log"
 }
 
@@ -230,10 +232,14 @@ need "targets tinyconfig, olddefconfig, Image" same "$(targets)" "tinyconfig old
 need "merge_config.sh ran once between tinyconfig and olddefconfig" same "$(calls)" "tinyconfig merge olddefconfig Image"
 need "every make call: one target, src, O=out, ARCH, CROSS_COMPILE" contract
 need "merge_config.sh got -m, -O out and the fragment path" mergeok
+need "make Image runs with -j equal to nproc" same "$(grep '^make Image ' "$T/calls.log" | sed 's/.* jobs=//')" "$(nproc)"
 fin
 
 # --- B2 time line ----------------------------------------------------------
-newcase; d0="$(date -u +%F)"; run FAKE_SLEEP=2; d1="$(date -u +%F)"
+# A zone whose local date differs from the UTC date right now, so `date +%F` cannot pass for `date -u +%F`.
+uh="$(date -u +%H)"; case $uh in 0?) uh=${uh#0};; esac
+if [ "$uh" -ge 10 ]; then tz=UTC-14; else tz=UTC+12; fi
+newcase; d0="$(date -u +%F)"; run FAKE_SLEEP=2 TZ=$tz; d1="$(date -u +%F)"
 line="$(tail -n 1 "$T/o")"
 parsed="$(printf '%s\n' "$line" | sed -n 's/^kernel build: \([0-9][0-9]*\)s (\([0-9][0-9]*\) min) on \([0-9][0-9]*\) cores, Image \([0-9][0-9]*\) B, \([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\)$/\1 \2 \3 \4 \5/p')"
 set -- $parsed
@@ -245,7 +251,8 @@ need "seconds measured (>= 2 with a 2 s Image step)" test "$S" -ge 2
 need "minutes = floor(seconds / 60)" test "$M" -eq "$((S / 60))"
 need "cores = nproc" test "$N" -eq "$(nproc)"
 need "Image size = 1234" test "$B" -eq 1234
-need "date is UTC today" test "$D" = "$d0" -o "$D" = "$d1"
+need "the test zone's local date differs from UTC's" test "$(TZ=$tz date +%F)" != "$(date -u +%F)"
+need "date is UTC today, not the local date" test "$D" = "$d0" -o "$D" = "$d1"
 need "build-time.txt is exactly that one line" same "$(cat "$OUT/build-time.txt")" "$line"
 need "build-time.txt has one line" same "$(wc -l < "$OUT/build-time.txt" | tr -d ' ')" 1
 fin
@@ -348,9 +355,9 @@ fragcase() {  # fragcase [OLDDEF]: a stale Image is planted, FAKE_OLDDEF is the 
   newcase; mkdir -p "$OUT"; printf stale > "$OUT/Image"
   if [ $# -gt 0 ]; then run FAKE_OLDDEF="$1"; else run; fi
 }
-fragfail() {  # fragfail MESSAGE-LINE
+fragfail() {  # fragfail LINE [REASON]: the failure line is "build.sh: config.fragment: LINE REASON"
   need "non-zero exit (not a timeout)" failed
-  need "names the fragment line" hasline "$T/all" "build.sh: config.fragment: $1 not in final .config"
+  need "names the fragment line" hasline "$T/all" "build.sh: config.fragment: $1 ${2:-not in final .config}"
   need "make Image never ran" test -z "$(grep '^make Image ' "$T/calls.log")"
   need "the stale Image is gone" nofile "$OUT/Image"
 }
@@ -375,6 +382,74 @@ fragcase '$a # CONFIG_LHTML_OFF is not set'
 t "B9e the explicit not-set comment form is accepted and kept in the config"
 need "exit 0" exit0
 need "build/kernel/config has the not-set line" hasline "$OUT/config" "# CONFIG_LHTML_OFF is not set"
+fin
+
+fragwith() {  # fragwith FRAGMENT-PRINTF-FORMAT [OLDDEF]: like fragcase, with the fragment's exact bytes
+  newcase; mkdir -p "$OUT"; printf stale > "$OUT/Image"
+  printf "$1" > "$K/config.fragment"
+  if [ $# -gt 1 ]; then run FAKE_OLDDEF="$2"; else run; fi
+}
+NOTCONFIG="is not a CONFIG_ line"
+CR="$(printf '\r')"
+nocr() { ! grep -q "$CR" "$1"; }
+
+# The last fragment line has no trailing newline: it must be checked like any other.
+fragwith '# comment line\nCONFIG_LHTML_A=y\nCONFIG_LHTML_LAST=y' '/^CONFIG_LHTML_LAST=y$/d'
+t "B9f an option on an unterminated last line that olddefconfig dropped stops the build"
+fragfail "CONFIG_LHTML_LAST=y"
+fin
+fragwith '# comment line\nCONFIG_LHTML_A=y\n# CONFIG_LHTML_OFF is not set' '$a CONFIG_LHTML_OFF=y'
+t "B9g a not-set line on an unterminated last line that olddefconfig turned on stops the build"
+fragfail "# CONFIG_LHTML_OFF is not set"
+fin
+fragwith '# comment line\nCONFIG_LHTML_A=y\nCONFIG_LHTML_LAST=y'
+t "B9h an unterminated last line that holds builds"
+need "exit 0" exit0
+need "the stale Image was replaced" cmp -s "$OUT/Image" "$KB/out/arch/riscv/boot/Image"
+need "the last option reached the final config" hasline "$OUT/config" "CONFIG_LHTML_LAST=y"
+fin
+
+# A line that is neither a CONFIG_ line, a not-set line nor a blank or "# " comment is an error, never skipped.
+# Each is harmless in .config, so only the line check can stop the build.
+fragwith '# comment line\nCONFIG_LHTML_A=y\n  CONFIG_LHTML_A=y\n'
+t "B9i an indented CONFIG_ line is rejected, not skipped"
+fragfail "  CONFIG_LHTML_A=y" "$NOTCONFIG"
+fin
+fragwith '# comment line\nCONFIG_LHTML_A=y\nFOO=y\n'
+t "B9j an unprefixed FOO=y line is rejected, not skipped"
+fragfail "FOO=y" "$NOTCONFIG"
+fin
+fragwith '# comment line\nCONFIG_LHTML_A=y\n#CONFIG_LHTML_OFF is not set\n'
+t "B9k a not-set line without the space after # is rejected, not skipped"
+fragfail "#CONFIG_LHTML_OFF is not set" "$NOTCONFIG"
+fin
+fragwith '# comment line\nCONFIG_LHTML_A=y\n# CONFIG_LHTML_OFF is not set \n'
+t "B9l a not-set line with a trailing space is rejected, not skipped"
+fragfail "# CONFIG_LHTML_OFF is not set " "$NOTCONFIG"
+fin
+
+# CRLF lines (a Windows checkout) mean the same as LF lines, and no message or config line keeps the CR.
+CRLFRAG='# comment line\r\nCONFIG_LHTML_A=y\r\nCONFIG_LHTML_N=1\r\n# CONFIG_LHTML_OFF is not set\r\n\r\n'
+fragwith "$CRLFRAG"
+t "B9m a CRLF fragment whose options all hold builds, and the final config has no CR"
+need "exit 0" exit0
+need "the stale Image was replaced" cmp -s "$OUT/Image" "$KB/out/arch/riscv/boot/Image"
+need "config has CONFIG_LHTML_A=y as a whole LF line" hasline "$OUT/config" "CONFIG_LHTML_A=y"
+need "config has CONFIG_LHTML_N=1 as a whole LF line" hasline "$OUT/config" "CONFIG_LHTML_N=1"
+need "no CR anywhere in build/kernel/config" nocr "$OUT/config"
+fin
+fragwith "$CRLFRAG" '/^CONFIG_LHTML_A=y/d'
+t "B9n a CRLF fragment whose option was dropped stops the build, naming the line without a CR"
+fragfail "CONFIG_LHTML_A=y"
+fin
+fragwith "$CRLFRAG" '$a CONFIG_LHTML_OFF=y'
+t "B9o a CRLF not-set line that olddefconfig turned on stops the build, naming the line without a CR"
+fragfail "# CONFIG_LHTML_OFF is not set"
+fin
+newcase; mkdir -p "$OUT"; printf stale > "$OUT/Image"; cp "$HERE/config.fragment" "$K/config.fragment"; run
+t "B9p the committed kernel/config.fragment passes the line check"
+need "exit 0" exit0
+need "the stale Image was replaced" cmp -s "$OUT/Image" "$KB/out/arch/riscv/boot/Image"
 fin
 
 # --- B10 failures leave no stale output ------------------------------------
