@@ -66,6 +66,21 @@ ECALL (0x00000073) and EBREAK (0x00100073) differ only in word bit 20. `word >> 
 ### Measure compressed size too
 Joining two handlers saved 2 bytes minified but cost 6 bytes gzipped, because the repeated `register(...)` text compresses well. The final container format decides which measure wins. (#19)
 
+### A built-in as a table entry
+`Math.imul` is the MUL entry of the ALU table itself, with no wrapper arrow function. Saves 12 B over `(a,b)=>Math.imul(a,b)`. (`emulator/rv32i.js`, #23)
+
+### The exact high word from a double
+MULH, MULHSU and MULHU need bits 32 to 63 of a 64-bit product, which a double cannot hold. `Math.round((a*b - (Math.imul(a,b)>>>0)) / 2**32)` subtracts the exact low word first: the rounding error is under 2^-21, so rounding gives the exact answer. No BigInt (an allocation per call, larger). One helper serves all three ops. (#23)
+
+### A wrapper that makes an operation unsigned
+`op => (a,b) => op(a>>>0, b>>>0)` builds MULHU, DIVU and REMU from MULH, DIV and REM. Saves 35 B over three hand-written unsigned variants. (#23)
+
+### Let the register store truncate and wrap
+The registers are an `Int32Array`, so storing a double applies ToInt32: division truncates toward zero and `0x80000000 / -1` wraps to `0x80000000` with no overflow check and no `| 0` (which would cost 4 B). (#23)
+
+### One comparison folds in the new legality rule
+`funct7 > !!isOp` accepts funct7 0x01 for OP only; the table index comes from the opcode and funct7 bits. Saves 5 B over a separate "is M" flag. Declaring the helpers in the same `const` as the table saved 6 B more. Total for the eight M instructions: 179 B minified. (#23)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

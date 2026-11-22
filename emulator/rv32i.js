@@ -2,7 +2,8 @@
 // the loads (LOAD 0x03) and stores (STORE 0x23), control flow: the
 // conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F), and the
 // system instructions: FENCE and FENCE.I (MISC-MEM 0x0F), ECALL and EBREAK
-// (SYSTEM 0x73).
+// (SYSTEM 0x73). Plus the M extension: MUL, MULH, MULHSU, MULHU, DIV, DIVU,
+// REM and REMU, which are OP words with funct7 0x01.
 //
 // Every instruction is one 32-bit word; the low 7 bits (the opcode) pick the
 // handler in cpu.js. The rest of the word is laid out by format:
@@ -20,8 +21,8 @@
 // and imm[11:5] where funct7 would be. That keeps rs1, rs2 and funct3 in
 // their usual places, so the hardware reads register numbers before it knows
 // the format. Bit 30 (in funct7) turns ADD into SUB and SRL into SRA; the
-// other funct7 bits must be zero in OP, and in the shift-immediates, whose
-// imm[11:5] is a funct7.
+// other funct7 bits must be zero in OP (where 0x01 alone selects an M op),
+// and in the shift-immediates, whose imm[11:5] is a funct7.
 //
 // Loads and stores: memory is little-endian (the lowest address holds the
 // least significant byte), which the Bus handles. LB and LH sign-extend the
@@ -41,6 +42,26 @@
 // Results are stored straight into the Int32Array registers, which wraps
 // add/sub modulo 2**32 and turns compare booleans into 1/0, and JS shifts use
 // only the low 5 bits of the amount, so no masking or normalising is needed.
+//
+// Multiply: MUL is the low 32 bits of the product, the same signed or not,
+// which Math.imul gives exactly. MULH, MULHSU and MULHU want the high 32 bits,
+// with both sources signed, rs1 signed and rs2 unsigned, or both unsigned
+// (`>>> 0`). One helper computes hi = round((a * b - lo) / 2**32), with lo the
+// exact low word from Math.imul read unsigned. The product is below 2**64, so
+// the double a * b is off by at most 2**10 and the subtraction adds at most
+// 2**10 more; after the exact divide the result is within 2**-21 of hi, and
+// rounding gives it exactly. BigInt would allocate on every call.
+//
+// Divide: DIV and REM are signed, DIVU and REMU unsigned (`>>> 0` on both
+// sources). They use the plain double quotient a / b and JS `%`, and need no
+// `| 0`: the register store's ToInt32 truncates toward zero, which is the
+// rounding RISC-V wants, and a double quotient of two 32-bit values never
+// rounds across an integer. `%` already takes the dividend's sign. Division
+// never traps, because the ISA leaves the zero test to software (one branch
+// there): x / 0 gives -1 (all ones) for DIV and DIVU, and the dividend for REM
+// and REMU. The one overflow, 0x80000000 / -1, is 2**31 as a double, which
+// ToInt32 wraps to 0x80000000; its remainder is -0, stored as 0. So zero is
+// the only special case.
 //
 // Branches and jumps: B and J immediates are offsets from this instruction's
 // address (pc-relative), always even, because instructions are at least
@@ -95,30 +116,47 @@ import { IllegalInstructionError } from './cpu.js';
 // the handler signature, so it doubles as the "no ecall hook" default.
 const illegal = (cpu, word) => { throw new IllegalInstructionError(cpu.pc, word); };
 
-// Indexed by funct3; `sub` is bit 30 where it selects SUB or SRA.
-const alu = [
-  (a, b, sub) => sub ? a - b : a + b,
-  (a, b) => a << b,
-  (a, b) => a < b,
-  (a, b) => a >>> 0 < b >>> 0,
-  (a, b) => a ^ b,
-  (a, b, sub) => sub ? a >> b : a >>> b,
-  (a, b) => a | b,
-  (a, b) => a & b,
-];
+// The M helpers (see the header): the high word of a product, an op with
+// both operands read unsigned, and the division pair with their x / 0 results.
+const high = (a, b) => Math.round((a * b - (Math.imul(a, b) >>> 0)) / 2 ** 32),
+  unsigned = op => (a, b) => op(a >>> 0, b >>> 0),
+  div = (a, b) => b ? a / b : -1,
+  rem = (a, b) => b ? a % b : a,
+  // Indexed by funct3, plus 8 for the M ops; `sub` is bit 30 where it
+  // selects SUB or SRA. MUL is Math.imul itself.
+  alu = [
+    (a, b, sub) => sub ? a - b : a + b,
+    (a, b) => a << b,
+    (a, b) => a < b,
+    (a, b) => a >>> 0 < b >>> 0,
+    (a, b) => a ^ b,
+    (a, b, sub) => sub ? a >> b : a >>> b,
+    (a, b) => a | b,
+    (a, b) => a & b,
+    Math.imul,
+    high,
+    (a, b) => high(a, b >>> 0),
+    unsigned(high),
+    div,
+    unsigned(div),
+    rem,
+    unsigned(rem),
+  ];
 
 // One handler for OP and OP-IMM: opcode bit 5 is set only for OP (0x33), and
 // the two differ just in operand b and which funct3 values have a funct7.
 const arith = (cpu, word) => {
   const regs = cpu.regs, funct3 = word >> 12 & 7, funct7 = word >>> 25, isOp = word & 32;
   // Every OP word, and the OP-IMM shifts (funct3 1 and 5), carry a funct7.
-  // Besides bit 30 (0x20) it must be zero, and 0x20 is allowed only for
+  // It may be 0, or 1 in OP (the M ops), and above that only 0x20, for
   // funct3 0 (SUB) and 5 (SRA/SRAI), the two values where `funct3 % 5` is 0.
-  // SLLI with 0x20 falls out of the same rule. Checked before the write so an
-  // illegal word changes nothing.
-  (isOp || funct3 % 4 == 1) && (funct7 & 95 || funct7 && funct3 % 5) && illegal(cpu, word);
-  // In OP-IMM funct3 0 (ADDI), bit 30 is just an immediate bit, not SUB.
-  regs[word >> 7 & 31] = alu[funct3](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
+  // So 0x21 is illegal, and SLLI with 0x20 falls out of the same rule.
+  // Checked before the write so an illegal word changes nothing.
+  (isOp || funct3 % 4 == 1) && funct7 > !!isOp && (funct7 & 95 || funct3 % 5) && illegal(cpu, word);
+  // `isOp >> 2 & funct7 << 3` is 8 for an OP word with funct7 bit 0 set,
+  // which the check leaves only for 0x01, and 0 in OP-IMM, where those bits
+  // are immediate. In OP-IMM funct3 0 (ADDI), bit 30 is not SUB either.
+  regs[word >> 7 & 31] = alu[funct3 | isOp >> 2 & funct7 << 3](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
 };
 
 // LUI (0x37) and AUIPC (0x17) differ only in opcode bit 5: AUIPC adds the
@@ -190,7 +228,7 @@ const jump = (cpu, word) => {
     cpu.pc += (imm & -2080 | word >> 7 & 30 | word << 4 & 2048) - 4;
 };
 
-/** Registers the RV32I handlers on a Cpu. */
+/** Registers the RV32IM handlers on a Cpu. */
 export const rv32i = cpu => {
   // OP-IMM 0x13 and OP 0x33 sit 4 below AUIPC 0x17 and LUI 0x37, and 16
   // above LOAD 0x03 and STORE 0x23.
