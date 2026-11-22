@@ -53,18 +53,21 @@
 //     does, so fence.tso prints fence rw,rw and pause prints fence w,0;
 //   - targets are pc + offset mod 2^32, and pc defaults to 0.
 //
-// How it decodes. T has one |-separated entry per opcode >> 2 (bit 5 of the
-// opcode flipped first, which packs the used entries closer: STORE 0, AMO 3,
-// OP 4, LUI 5, LOAD 8, MISC-MEM 11, AUIPC 13, BRANCH 16, JALR 17, JAL 19,
-// SYSTEM 20). An entry is an operand template, then the names in key order;
-// an empty or missing name is a reserved encoding and prints .word, so most
-// legality checks are holes in an entry. A word whose low two bits are not 11
-// gives a fractional index and no entry. The key is funct3, except:
+// How it decodes. T has one |-separated entry per opcode >> 2, indexed by
+// (opcode ^ 35) / 4: the XOR flips bit 5, which packs the used entries closer
+// (STORE 0, AMO 3, OP 4, LUI 5, LOAD 8, MISC-MEM 11, AUIPC 13, BRANCH 16,
+// JALR 17, JAL 19, SYSTEM 20), and clears the low bits 11, so a word whose low
+// two bits are anything else gives a fractional index and no entry. An entry
+// is an operand template, then the names in key order; an empty or missing
+// name is a reserved encoding and prints .word, so most legality checks are
+// holes in an entry. The key is funct3, except:
 //   - an entry with one name (LUI, AUIPC, JAL) has no funct3 (JALR's trailing
 //     space gives it a second, empty name, so funct3 1 to 7 hit holes);
-//   - OP and the OP-IMM shifts add funct7 * 8 % 240 (0 -> 0, M's 1 -> 8,
-//     0x20 -> 16) after rejecting any other funct7; OP-IMM shares OP's entry
-//     and inserts an i (sltu -> sltiu);
+//   - OP and the OP-IMM shifts add funct7 % 30 * 8 (0 -> 0, M's 1 -> 8,
+//     0x20 -> 16) after a mask rejects every funct7 but 0, 1, 0x20 and 0x21
+//     (OP-IMM also rejects 1 and 0x21); 0x21 lands on keys 24 to 31, past the
+//     end of the entry. OP-IMM shares OP's entry and inserts an i
+//     (sltu -> sltiu);
 //   - AMO is keyed by funct5 and names are amo + name + .w + the aq/rl suffix;
 //   - SYSTEM keys CSR ops by funct3 & 3 (the immediate forms add an i) and
 //     the four exact words by their top 12 bits after rd and rs1 are checked.
@@ -81,20 +84,20 @@ const R = 'zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s
   T = '2,4(1) sb sh sw|||0,2,(1) add swap lr sc xor    or    and    min    max    minu    maxu|0,1,2 add sll slt sltu xor srl or and mul mulh mulhsu mulhu div divu rem remu sub     sra|0,6 lui|||0,3(1) lb lh lw  lbu lhu|||9 fence fence.i||0,6 auipc|||1,2,5 beq bne   blt bge bltu bgeu|0,3(1) jalr ||0,5 jal|  csrrw csrrs csrrc  ecall ebreak mret wfi'.split('|');
 
 /** One line of assembler text for an instruction word at pc. */
-export const disasm = (w, pc = 0, op = w & 127, f3 = w >> 12 & 7, f7 = w >>> 25, i = w >> 20, rd = w >> 7 & 31, rs1 = w >> 15 & 31,
+export const disasm = (w, pc = 0, op = w & 127, f3 = w >> 12 & 7, f7 = w >>> 25, f5 = f7 >> 2, i = w >> 20, rd = w >> 7 & 31, rs1 = w >> 15 & 31, rs2 = i & 31,
   csr = i & 4095, shift = f3 % 4 == 1, notOp = op - 19 & -33, simm = i & -32 | rd,
-  [t, ...names] = (T[notOp ? (op ^ 32) / 4 - .75 : 4] + '').split(' '), n, m) =>
+  [t, ...names] = (T[notOp ? (op ^ 35) / 4 : 4] + '').split(' '), n, m) =>
   (n = names[
-    !notOp ? op > 32 | shift ? f7 & 95 - (op >> 5) ? 99 : f3 + f7 * 8 % 240 : f3
-    : op == 47 ? f3 - 2 || f7 >> 2 == 2 && i & 31 ? 99 : f7 >> 2
+    !notOp ? op > 32 | shift ? f7 & 95 - (op >> 5) ? 99 : f3 + f7 % 30 * 8 : f3
+    : op == 47 ? f3 - 2 || f5 == 2 && rs2 ? 99 : f5
     : op > 114 ? f3 ? f3 & 3 : rd | rs1 ? 9 : 5 + [0, 1, 770, 261].indexOf(csr)
     : 1 in names ? f3 : 0
   ]) ? (
     op == 19 ? n = n.replace(/u?$/, 'i$&')
-      : op == 47 ? (n = (f7 >> 3 ^ 1 ? 'amo' : '') + n + '.w' + ['', '.rl', '.aq', '.aqrl'][f7 & 3], f7 >> 2 == 2 && (t = '0,(1)'))
-      : op > 114 && f3 && (t = f3 > 4 ? (n += 'i', '0,7,8') : '0,7,1'),
+      : op == 47 ? (n = (f7 >> 3 ^ 1 ? 'amo' : '') + n + '.w' + ['', '.rl', '.aq', '.aqrl'][f7 & 3], f5 == 2 && (t = '0,(1)'))
+      : op > 114 && f3 && (t = '0,7,' + (f3 > 4 ? (n += 'i', 8) : 1)),
     (n + ' ' + t.replace(/\d/g, x => [
-      R[rd], R[rs1], op & 32 ? R[i & 31] : shift ? hex(i & 31) : i, i, simm,
+      R[rd], R[rs1], op & 32 ? R[rs2] : shift ? hex(rs2) : i, i, simm,
       // J: imm[10:1] and the sign from i, imm[19:12] in place, imm[11] from
       // word bit 20. B: the S immediate with its bit 0 (imm[11]) moved to bit 11.
       hex(pc + (op & 8 ? i & -1046530 | w & 1044480 | w >> 9 & 2048 : simm & -2050 | simm << 11 & 2048)),
