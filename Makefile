@@ -25,19 +25,24 @@ ifeq ($(LHTML_IN_CONTAINER),1)
 RUN    :=
 RUN_IT :=
 RUN_BR :=
+RUN_K  :=
 else
 RUN    := $(DOCKER) $(IMAGE)
 RUN_IT := $(DOCKER) -it $(IMAGE)
 # RUN_BR also mounts the volume that holds the Buildroot tree and its output
 # (several GB, so not in the repo and not in the image).
 RUN_BR := $(DOCKER) -v lhtml-br:/br $(IMAGE)
+# RUN_K mounts the volume that holds our kernel tree and objects. Not the repo
+# mount: on Windows it is case-insensitive, and the kernel has file names that
+# differ only in case.
+RUN_K  := $(DOCKER) -v lhtml-kernel:/kbuild $(IMAGE)
 endif
 
 # Everything `make clean` deletes. Both are git-ignored build outputs.
 OUTPUTS := build linux.html
 
-# Not files: without this, a file named `test` or `clean` would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot
+# Not files: without this, a file named `test` or `clean` (or the kernel/ directory) would make make skip the recipe.
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
 all: ref-image ## Pack KERNEL and DTB into linux.html (tools/pack.js) and print its size report
@@ -68,6 +73,10 @@ node-boot: ## Fetch the reference Image and boot it on our emulator (emulator/no
 # Not -it: make test runs this, and CI has no TTY.
 ref-image: ## Fetch and verify the reference Image and make build/dts/ref.dtb (no gcc, no boot)
 	@$(RUN) tools/ref-image.sh
+
+# Not -it, like ref-image. Nothing depends on it: make test never builds a kernel.
+kernel: ## Fetch, patch, configure and build the pinned kernel into build/kernel/Image
+	@$(RUN_K) kernel/build.sh
 
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
