@@ -10,11 +10,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { disasm } from '../emulator/disasm.js';
 import { REF_DTB, REF_IMAGE, REPO, needsBuild, openPage, pack } from './pack-page.mjs';
 
 const GUARD_CALLBACKS = 200000;
 
-needsBuild('the packed page boots the reference image to a login prompt and a root shell through its own keydown handler', { timeout: 600000 }, async (t) => {
+needsBuild('the packed page boots the reference image to a login prompt and a root shell through its own keydown handler, shows a real panel on F8 and F9 and resumes on F8', { timeout: 600000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pack-boot-'));
   const out = join(dir, 'linux.html');
   const r = pack(REPO, REF_IMAGE, REF_DTB, out);
@@ -46,6 +47,33 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
     }
     await pump('# ', 'the shell prompt after root');
     assert.equal(prevented, 5);
+
+    // The panel is what follows the last "# ": a newline, the instruction line, then four register rows, the CSR row and priv.
+    const key = (name) => {
+      const r = onkeydown({ key: name, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault() {} });
+      assert.notStrictEqual(r, false, `${name}: the handler returned false, which cancels the event`);
+    };
+    const checkPanel = (when) => {
+      const text = page.pre.textContent, at = text.lastIndexOf('# ');
+      assert.ok(at >= 0 && text.slice(at + 2).startsWith('\n'), `${when}: no panel after the prompt; ${tail()}`);
+      const lines = text.slice(at + 3).trimEnd().split('\n');
+      assert.equal(lines.length, 7, `${when}: ${lines.length} lines; ${tail()}`);
+      const m = /^([0-9a-f]{8}) ([0-9a-f]{8}) (.+)$/.exec(lines[0]);
+      assert.ok(m, `${when}: the instruction line is ${JSON.stringify(lines[0])}`);
+      assert.equal(m[3], disasm(parseInt(m[2], 16), parseInt(m[1], 16)), `${when}: the text for word ${m[2]} at ${m[1]}`);
+      for (const l of lines.slice(1, 6)) assert.match(l, /^([0-9a-f]{8} ){7}[0-9a-f]{8}$/, `${when}: ${JSON.stringify(l)}`);
+      assert.match(lines[6], /^0000000[03]$/, `${when}: priv line ${JSON.stringify(lines[6])}`);
+    };
+
+    key('F8');
+    if (page.live) page.fire();
+    checkPanel('after F8');
+    key('F9');
+    checkPanel('after F9');
+    key('F8');
+    assert.ok(page.pre.textContent.endsWith('# '), `the panel is still there after the resume; ${tail()}`);
+    for (const k of ['e', 'c', 'h', 'o', ' ', 'o', 'k', 'Enter']) key(k);
+    await pump('ok\n~ # ', 'the output of echo ok after the resume');
   } finally {
     page.close();
     rmSync(dir, { recursive: true, force: true });
