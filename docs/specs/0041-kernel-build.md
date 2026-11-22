@@ -187,7 +187,7 @@ Env overrides, all of them test hooks: `KERNEL_BUILD` (default `/kbuild`), and `
 
 **Automated, opt-in: `KERNEL_REAL_BUILD=1 sh kernel/test-build.sh`.** It needs the network or a cached tarball, about 1.5 GB of free space, and minutes. It copies the repo's `kernel/` (VERSION, fragment, patches, scripts) to a temp tree, sets `KERNEL_CACHE` to the repo's `kernel/.cache`, and sets `KERNEL_BUILD` to an empty temp dir on the container's own filesystem.
 - **R1 cold real build (1 test).** The run exits 0 and `build/kernel/Image` is not empty. `build/kernel/config` has the whole lines `CONFIG_32BIT=y`, `# CONFIG_MMU is not set`, `CONFIG_RISCV_M_MODE=y` and `CONFIG_ARCH_RV32I=y`. `file` on `out/vmlinux` contains `ELF 32-bit` and `RISC-V`. The time line is printed as a diagnostic.
-- **R2 warm real build (1 test).** A second run in the same dir exits 0. Its output has no line starting `  CC `. `Image` is byte-identical to R1's. The time line is a diagnostic.
+- **R2 warm real build (1 test).** A second run in the same dir exits 0. Its output has no line starting `  CC ` except `init/version.o` and `init/version-timestamp.o`, which kbuild rebuilds on every run (6.18 `init/Makefile` rebuilds both from FORCE'd `utsversion*.h`, which carry a timestamp; found in the real build, so OQ7's send-back rule does not apply to them). `Image` is byte-identical to R1's. The time line is a diagnostic.
 
 **Planned tests:**
 - `test-build.sh`, default: 24 (B1 2, B2 1, B3 1, B4 2, B5 2, B6 1, B7 1, B8 6, B9 5, B10 2, B11 1).
