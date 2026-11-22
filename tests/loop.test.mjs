@@ -69,6 +69,10 @@ test('L1 a batch runs 1024-step sub-batches until the time slice is used up, the
   assert.equal(a.w.delays.length, 1);
   assert.ok(notPositive(a.w.delays[0]), 'busy delay ' + a.w.delays[0]);
   assert.equal(typeof send, 'function');
+  const first = a.w.runs.length;
+  a.pending();
+  const second = a.w.runs.length - first;
+  assert.ok(second >= 10 && second <= 26, 'second batch runs at 1 ms: ' + second);
 
   const b = rig({ step: 7 });
   await b.go();
@@ -260,6 +264,25 @@ test('K2 key returns a falsy value for modifier, function and navigation keys, C
     ev('v', { metaKey: true }),
     ev('c', { metaKey: true }),
     ev('a', { metaKey: true }),
+    ev('ArrowLeft', { metaKey: true }),
+    ev('Backspace', { metaKey: true }),
   ];
   for (const e of rows) assert.ok(!key(e), JSON.stringify(e) + ' gave ' + JSON.stringify(key(e)));
+});
+
+test('K3 Ctrl with a 1-character key below @ is left to the browser, Ctrl with a key from @ up maps to its code & 31, and AltGr types its character', async () => {
+  const { key } = await import('../web/loop.js');
+  for (const k of ['-', '0', '+', '=', ' ']) {
+    const e = ev(k, { ctrlKey: true });
+    assert.ok(!key(e), JSON.stringify(e) + ' gave ' + JSON.stringify(key(e)));
+  }
+  const rows = [
+    [ev('[', { ctrlKey: true }), ''],
+    [ev('_', { ctrlKey: true }), ''],
+    [ev('@', { ctrlKey: true }), ' '],
+    [ev('c', { ctrlKey: true }), ''],
+    [ev('#', { ctrlKey: true, altKey: true }), '#'],
+    [ev('-', { ctrlKey: true, altKey: true }), '-'],
+  ];
+  for (const [e, bytes] of rows) assert.strictEqual(key(e), bytes, JSON.stringify(e));
 });
