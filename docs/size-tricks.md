@@ -88,7 +88,10 @@ The nine AMO operations need no code of their own: ADD, XOR, OR and AND are the 
 The LR/SC reservation lives in `cpu.r`. A fresh CPU has it `undefined`, which never equals an address, so the constructor does not change and "no reservation" needs no code. SC writes its result and clears the reservation in one assignment (`cpu.r = cpu.r !== a || bus.go(a, 4, b)`, where `true` stores as 1 and `undefined` as 0). Cost: it relies on a RAM store returning nothing. (#24)
 
 ### Spare parameters as local variables
-The handler takes extra parameters `(cpu, word, m, r)` that callers never pass, which gives it local variables without a `let` statement. That let rd become one expression and saved 18 B. Registering the handler inline instead of as a named `const` saved 10 B. (#24)
+Handlers take trailing default parameters instead of `const` locals: `(cpu, word, regs = cpu.regs, bus = cpu.bus, funct5 = word >>> 27, a = regs[word >> 15 & 31], ...) =>`. That drops `{`, `const`, `;` and `}` and makes the body one expression; later defaults can use earlier ones. It is safe only because `step()` always calls a handler with exactly two arguments, so a third argument from any caller would silently replace a local. The AMO handler saved 18 B this way (and 10 B more by being registered inline instead of as a named `const`), then `arith`, `memory` and `jump` saved 9, 9 and 15 B. (#24)
+
+### Legality as the first arm of the result ternary
+`X && illegal(cpu, word); regs[rd] = V` becomes `regs[rd] = X ? illegal(cpu, word) : V`. `?:` binds looser than `||` and `&&`, so a bare chain of tests needs no parentheses, and because `illegal` throws, neither the store nor anything on the right (Bus calls included) runs. Saves the `&&`, the `;` and the repeated statement, 11 B in the AMO handler. Cost: comments sit between ternary arms. In `jump` an `if/else if` became a chained ternary. (#24)
 
 ### The legal funct5 set in one test
 `funct5 > 3 && funct5 & 3` rejects every reserved AMO encoding: only 0 to 3 and the values with both low bits clear are legal. (#24) Total for the A extension: 259 B minified.

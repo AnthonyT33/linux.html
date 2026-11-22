@@ -184,19 +184,21 @@ const high = (a, b) => Math.round((a * b - (Math.imul(a, b) >>> 0)) / 2 ** 32),
 
 // One handler for OP and OP-IMM: opcode bit 5 is set only for OP (0x33), and
 // the two differ just in operand b and which funct3 values have a funct7.
-const arith = (cpu, word) => {
-  const regs = cpu.regs, funct3 = word >> 12 & 7, funct7 = word >>> 25, isOp = word & 32;
+// Its locals are default parameters, like the AMO handler's (step() passes
+// exactly two arguments), so the body is one expression.
+const arith = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, funct7 = word >>> 25, isOp = word & 32) =>
   // Every OP word, and the OP-IMM shifts (funct3 1 and 5), carry a funct7.
   // It may be 0, or 1 in OP (the M ops), and above that only 0x20, for
   // funct3 0 (SUB) and 5 (SRA/SRAI), the two values where `funct3 % 5` is 0.
   // So 0x21 is illegal, and SLLI with 0x20 falls out of the same rule.
-  // Checked before the write so an illegal word changes nothing.
-  (isOp || funct3 % 4 == 1) && funct7 > !!isOp && (funct7 & 95 || funct3 % 5) && illegal(cpu, word);
+  // The check is the first test of the rd write, and illegal throws before
+  // the store, so an illegal word changes nothing.
   // `funct7 % 2 * isOp / 4` is 8 for an OP word with funct7 bit 0 set,
   // which the check leaves only for 0x01, and 0 in OP-IMM, where those bits
   // are immediate. In OP-IMM funct3 0 (ADDI), bit 30 is not SUB either.
-  regs[word >> 7 & 31] = alu[funct3 | funct7 % 2 * isOp / 4](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
-};
+  regs[word >> 7 & 31] = (isOp || funct3 % 4 == 1) && funct7 > !!isOp && (funct7 & 95 || funct3 % 5)
+    ? illegal(cpu, word)
+    : alu[funct3 | funct7 % 2 * isOp / 4](regs[word >> 15 & 31], isOp ? regs[word >> 20 & 31] : word >> 20, (isOp || funct3) && funct7);
 
 // LUI (0x37) and AUIPC (0x17) differ only in opcode bit 5: AUIPC adds the
 // address of this instruction, which cpu.pc still holds during the handler.
@@ -211,17 +213,16 @@ const upper = (cpu, word) => cpu.regs[word >> 7 & 31] = (word & -4096) + (word &
 // changes nothing), and takes any byte address, so misaligned accesses just
 // work. The RISC-V spec allows that; Milestone 3 (traps) may revisit it.
 // A load into x0 still goes to the Bus, so it can still fault; step() then
-// re-zeroes x0.
-const memory = (cpu, word) => {
-  const regs = cpu.regs, funct3 = word >> 12 & 7, rd = word >> 7 & 31, isStore = word & 32,
-    // Sign extension by a shift pair: JS uses the shift amount mod 32, so
-    // -8 << funct3 is 24 for LB, 16 for LH and 0 for LW, and also 0 for LBU
-    // and LHU (-128, -256), whose Bus value is already zero-extended.
-    shift = -8 << funct3;
+// re-zeroes x0. The locals are default parameters, as in arith.
+const memory = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, rd = word >> 7 & 31, isStore = word & 32,
+  // Sign extension by a shift pair: JS uses the shift amount mod 32, so
+  // -8 << funct3 is 24 for LB, 16 for LH and 0 for LW, and also 0 for LBU
+  // and LHU (-128, -256), whose Bus value is already zero-extended.
+  shift = -8 << funct3) =>
   // Bit funct3 (+ 8 for a store) of 0xf8c8 is set for the reserved encodings:
-  // LOAD funct3 3, 6, 7 and STORE funct3 3 to 7. Checked before the Bus call
-  // so an illegal word never faults on memory or writes it.
-  0xf8c8 >> funct3 + isStore / 4 & 1 && illegal(cpu, word);
+  // LOAD funct3 3, 6, 7 and STORE funct3 3 to 7. It is the first test of the
+  // rd write, so an illegal word throws before the Bus call and never faults
+  // on memory or writes it.
   // One Bus call for both, through bus.go, which takes the width as a number
   // where the named load8..store32 wrappers would need a six-way choice.
   // The S offset is the I offset (word >> 20, sign-extended) with its low
@@ -231,41 +232,44 @@ const memory = (cpu, word) => {
   // load passes value undefined (go's "this is a load"), and a store's
   // result (undefined, shifted to 0) is dropped. rd is written only after
   // the Bus returns, so a faulting load leaves it alone.
-  regs[rd | isStore] = cpu.bus.go(
-    regs[word >> 15 & 31] + (isStore ? word >> 20 & -32 | rd : word >> 20),
-    1 << (funct3 & 3),
-    regs[word >> 20 & 31 | 32 - isStore]
-  ) << shift >> shift;
-};
+  regs[rd | isStore] = 0xf8c8 >> funct3 + isStore / 4 & 1
+    ? illegal(cpu, word)
+    : cpu.bus.go(
+      regs[word >> 15 & 31] + (isStore ? word >> 20 & -32 | rd : word >> 20),
+      1 << (funct3 & 3),
+      regs[word >> 20 & 31 | 32 - isStore]
+    ) << shift >> shift;
 
 // One handler for BRANCH (0x63), JALR (0x67) and JAL (0x6F): opcode bit 2 is
-// set for the two that link, and bit 3 only for JAL.
-const jump = (cpu, word) => {
-  // rs1 is read here, before the link write, so JALR with rd == rs1 jumps
-  // through the old value. For JAL these bits are immediate and `a` goes
-  // unused. `imm` is the sign-extended I immediate, the base of the B and J
-  // ones, and its low 5 bits are the rs2 field.
-  const regs = cpu.regs, funct3 = word >> 12 & 7, a = regs[word >> 15 & 31], imm = word >> 20;
+// set for the two that link, and bit 3 only for JAL. The locals are default
+// parameters, as in arith.
+//
+// rs1 is read in the defaults, before the link write, so JALR with
+// rd == rs1 jumps through the old value. For JAL these bits are immediate
+// and `a` goes unused. `imm` is the sign-extended I immediate, the base of
+// the B and J ones, and its low 5 bits are the rs2 field.
+const jump = (cpu, word, regs = cpu.regs, funct3 = word >> 12 & 7, a = regs[word >> 15 & 31], imm = word >> 20) =>
   // Bit funct3 + 2 * (word & 12) of 0xfe0c is set for the reserved encodings:
   // BRANCH funct3 2 and 3 (bits 2, 3) and JALR funct3 1 to 7 (bits 9 to 15).
-  // JAL lands on bits 24 to 31, all clear, as it has no funct3.
-  0xfe0c >> funct3 + (word & 12) * 2 & 1 && illegal(cpu, word);
+  // JAL lands on bits 24 to 31, all clear, as it has no funct3. Tested
+  // first, so an illegal word throws before anything is written.
+  0xfe0c >> funct3 + (word & 12) * 2 & 1
+    ? illegal(cpu, word)
   // JAL and JALR: the link uses cpu.pc before it moves. The J immediate keeps
   // imm's sign (bits 20 up) and imm[10:1]; imm[19:12] are word bits 19:12 in
   // place, and imm[11] is word bit 20. `& -2` clears JALR's bit 0 and leaves
   // the always-even JAL target alone.
-  if (word & 4)
-    regs[word >> 7 & 31] = cpu.pc + 4,
-    cpu.pc = (word & 8 ? cpu.pc + (imm & -1046530 | word & 0xff000 | word >> 9 & 2048) : a + imm) - 4 & -2;
+    : word & 4
+    ? (regs[word >> 7 & 31] = cpu.pc + 4,
+      cpu.pc = (word & 8 ? cpu.pc + (imm & -1046530 | word & 0xff000 | word >> 9 & 2048) : a + imm) - 4 & -2)
   // Branches. BEQ/BNE subtract (alu 0 with sub set), BLT/BGE and BLTU/BGEU
   // use SLT and SLTU (alu 2 and 3, at funct3 >> 1). `!` makes "equal" and
   // "not less" true, and bit funct3 of 0x52 flips that back for BNE, BLT and
   // BLTU. The B immediate is the S one (imm & -32 | word >> 7 & 31) with its
   // bit 0, B's imm[11], moved to bit 11, where S has a copy of the sign.
   // A branch not taken leaves pc alone, and step() adds the 4.
-  else if (!alu[funct3 >> 1](a, regs[imm & 31], 1) ^ 0x52 >> funct3 & 1)
-    cpu.pc += (imm & -2080 | word >> 7 & 30 | word << 4 & 2048) - 4;
-};
+    : !alu[funct3 >> 1](a, regs[imm & 31], 1) ^ 0x52 >> funct3 & 1
+      && (cpu.pc += (imm & -2080 | word >> 7 & 30 | word << 4 & 2048) - 4);
 
 /** Registers the RV32IMA handlers on a Cpu. */
 export const rv32i = cpu => {
