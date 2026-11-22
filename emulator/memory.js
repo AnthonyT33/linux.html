@@ -35,9 +35,11 @@ export class MemoryAccessError extends Error {
 }
 
 // Keep the low `size` bytes as an unsigned Number. For size 4 the mask is
-// 2**32-1, which `&` sees as -1: the result is the int32 form, and `>>> 0`
-// turns it back into the unsigned form the API promises.
-const mask = (value, size) => (value & 2 ** (8 * size) - 1) >>> 0;
+// 0xffffffff, which `&` sees as -1: the result is the int32 form, and `>>> 0`
+// turns it back into the unsigned form the API promises. The mask is a shift
+// of -1, not `2 ** (8 * size) - 1`: `**` is a floating-point pow on the hottest
+// path and cost half the boot time (2.2x slower, measured in #34).
+const mask = (value, size) => (value & -1 >>> 32 - 8 * size) >>> 0;
 
 export class Bus {
   constructor(ramSize = DEFAULT_RAM_SIZE) {
