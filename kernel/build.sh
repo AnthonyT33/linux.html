@@ -59,13 +59,33 @@ k tinyconfig
 cd "$KB/out"
 "$KB/src/scripts/kconfig/merge_config.sh" -m -O "$KB/out" "$KB/out/.config" "$HERE/config.fragment"
 k olddefconfig
+# A CRLF fragment (a Windows checkout) can carry its CRs into .config; drop them
+# so the check below and build/kernel/config see plain LF lines.
+tr -d '\r' < .config > .config.nocr && mv .config.nocr .config
 
 # olddefconfig silently drops an option whose dependencies are unmet, so check
-# that every fragment line held. A not-set symbol may also be absent.
-while IFS= read -r l; do
+# that every fragment line held. A not-set symbol may also be absent. Any line
+# that is not blank, a "# " comment or one of the two option forms is an error:
+# merge_config.sh would quietly ignore it, so a typo (an indent, a missing space,
+# a trailing space after "is not set") would otherwise never be checked.
+# `|| [ -n "$l" ]` also checks a last line that has no newline; the CR strip
+# lets a CRLF fragment mean what its LF form means.
+cr=$(printf '\r')
+while IFS= read -r l || [ -n "$l" ]; do
+  l=${l%"$cr"}
+  s=
   case $l in
-    "# CONFIG_"*" is not set") n=${l#\# }; ! grep -q "^${n%% *}=" .config ;;
-    CONFIG_*) grep -qxF -- "$l" .config ;;
+    "# CONFIG_"*" is not set") s=${l#\# }; s=${s%" is not set"} ;;
+    "# CONFIG_"*) ;;
+    ""|"#"|"# "*) continue ;;
+    CONFIG_*=*) s=${l%%=*} ;;
+  esac
+  case ${s#CONFIG_} in ""|*[!A-Za-z0-9_]*)
+    echo "build.sh: config.fragment: $l is not a CONFIG_ line" >&2; exit 1 ;;
+  esac
+  case $l in
+    "#"*) ! grep -q "^$s=" .config ;;
+    *) grep -qxF -- "$l" .config ;;
   esac || { echo "build.sh: config.fragment: $l not in final .config" >&2; exit 1; }
 done < "$HERE/config.fragment"
 
