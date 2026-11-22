@@ -16,9 +16,9 @@ ok()  { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 inside() { LHTML_IN_CONTAINER=1 make "$@"; }
 
-# A fake docker: write the arguments to a file, succeed.
+# A fake docker: append the arguments to a file (one line per run, so `make test` shows the order of its two runs), succeed.
 mkdir "$T/bin"
-printf '#!/bin/sh\necho "$@" > "$DOCKER_LOG"\n' > "$T/bin/docker"
+printf '#!/bin/sh\necho "$@" >> "$DOCKER_LOG"\n' > "$T/bin/docker"
 chmod +x "$T/bin/docker"
 onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
   DOCKER_LOG="$T/docker.log" PATH="$T/bin:$PATH" env -u LHTML_IN_CONTAINER DOCKER_LOG="$T/docker.log" make "$@"
@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot riscv-tests; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -72,6 +72,19 @@ rm -f "$T/docker.log"
 onhost ref-boot > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/ref-boot.sh"*) ok "host ref-boot: runs tools/ref-boot.sh";; *) bad "host ref-boot: runs tools/ref-boot.sh (got: $log)";; esac
+
+# riscv-tests downloads into build/ in the repo too, so it needs no extra volume either.
+rm -f "$T/docker.log"
+onhost riscv-tests > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"linuxhtml-tools tools/riscv-tests.sh"*) ok "host riscv-tests: runs tools/riscv-tests.sh";; *) bad "host riscv-tests: runs tools/riscv-tests.sh (got: $log)";; esac
+
+# make test builds the riscv-tests first: the two container runs happen in that order.
+rm -f "$T/docker.log"
+onhost test > /dev/null 2>&1
+build_line="$(grep -n 'tools/riscv-tests.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+test_line="$(grep -n 'node --test' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+{ [ -n "$build_line" ] && [ -n "$test_line" ] && [ "$build_line" -lt "$test_line" ]; } && ok "host test: tools/riscv-tests.sh runs before node --test" || bad "host test: tools/riscv-tests.sh runs before node --test (build line '$build_line', test line '$test_line')"
 
 rm -f "$T/docker.log"
 onhost help > /dev/null 2>&1
