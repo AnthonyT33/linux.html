@@ -37,7 +37,9 @@ test('P3 the inline script keeps one model across show calls, sets text only thr
   const script = html().match(/<script>([\s\S]*?)<\/script>/)[1];
   const pre = {
     textContent: '',
-    scrollTop: 0,
+    _top: 0,
+    get scrollTop() { return this._top; },
+    set scrollTop(v) { this._top = Math.min(v, this.scrollHeight); },
     get scrollHeight() { return 16 * this.textContent.split('\n').length; },
     set innerHTML(v) { throw new Error('innerHTML'); },
     set outerHTML(v) { throw new Error('outerHTML'); },

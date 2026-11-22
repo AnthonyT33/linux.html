@@ -186,7 +186,7 @@ Notation: strings are JS literals. `\x1b` is ESC. `w(s)` means `term()` fed `Buf
   - `<!--` does not occur.
 - **P3 glue behaviour in `node:vm` (1 test).**
   - The inline script's text, from `<script>` to `</script>`, runs in a context whose globals are: `term`, imported from `web/term.js`, and a stub `document` that answers every lookup named in the page contract with one stub `pre`.
-  - The stub `pre`: `textContent` is a plain property starting `""`; `scrollTop` is a plain property starting 0; `scrollHeight` is a getter returning 16 times the number of `\n`-separated lines in the current `textContent`; setting `innerHTML`, `outerHTML` or calling `insertAdjacentHTML` throws.
+  - The stub `pre`: `textContent` is a plain property starting `""`; `scrollTop` is a property starting 0 whose setter stores Math.min(value, scrollHeight), as a browser clamps it; `scrollHeight` is a getter returning 16 times the number of `\n`-separated lines in the current `textContent`; setting `innerHTML`, `outerHTML` or calling `insertAdjacentHTML` throws.
   - Then `show` is taken from the context:
     - (a) `show(Uint8Array.from(Buffer.from("a\r\nb")))` → `textContent` is `"a\nb"` and `scrollTop` ≥ 32.
     - (b) `show([0x63])` → `textContent` is `"a\nbc"`, so one model across calls.
