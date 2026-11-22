@@ -3,7 +3,8 @@
 // conditional branches (BRANCH 0x63), JALR (0x67) and JAL (0x6F), and the
 // system instructions: FENCE and FENCE.I (MISC-MEM 0x0F), ECALL and EBREAK
 // (SYSTEM 0x73). Plus the M extension: MUL, MULH, MULHSU, MULHU, DIV, DIVU,
-// REM and REMU, which are OP words with funct7 0x01.
+// REM and REMU, which are OP words with funct7 0x01, and the A extension's
+// word ops: LR.W, SC.W and the nine AMOs (AMO 0x2F).
 //
 // Every instruction is one 32-bit word; the low 7 bits (the opcode) pick the
 // handler in cpu.js. The rest of the word is laid out by format:
@@ -108,6 +109,44 @@
 // legal: CSR instructions, MRET, SRET, WFI, SFENCE.VMA and any stray bit are
 // rejected before the hook runs. See the SYSTEM handler for the Milestone 3
 // seam.
+//
+// Atomics: an AMO word is R-type with funct3 2 (a 32-bit word), and
+// funct5 (bits 31:27) picks the op:
+//
+//   00010 LR    00011 SC    00001 SWAP  00000 ADD
+//   00100 XOR   01100 AND   01000 OR
+//   10000 MIN   10100 MAX   11000 MINU  11100 MAXU
+//
+// Every other funct5 is reserved: the legal ones are 0 to 3 and the
+// multiples of 4. An AMO loads the word m at rs1, stores op(m, rs2) there
+// and writes the old m to rd, all in one step, so no other access can come
+// in between. ADD, XOR, OR and AND are the alu entries; MIN, MAX, MINU and
+// MAXU pick m or rs2 with the SLT and SLTU entries. The Bus returns the load
+// unsigned, so m is made int32 (`| 0`) first, or MIN and MAX would compare
+// 0x80000001 as a large positive number.
+//
+// LR loads m and reserves its address; SC stores rs2 only if that exact
+// address is still reserved (the smallest reservation set the ISA allows),
+// writes 0 to rd on success and 1 on failure, and clears the reservation
+// either way, so a lost race makes the guest's LR/SC loop retry. The
+// reservation is the property cpu.r, one per Cpu: the address as an int32,
+// or "none", which is any value no int32 is === to. A fresh Cpu has none
+// (undefined, so cpu.js does not set it), and SC leaves its own result
+// there, true (failed) or the store's undefined (succeeded): none either
+// way. Only LR and SC touch it. Ordinary stores and AMOs neither set nor
+// break a reservation, which the ISA allows on one hart, and a failing SC
+// does not touch the Bus.
+//
+// aq and rl (bits 26 and 25) ask for acquire/release ordering against other
+// harts and devices. One hart completes every access in program order, so
+// they are ignored, like FENCE. Misaligned addresses are not checked, the
+// same default as loads and stores: the ISA wants a trap there (without
+// Zam), but Linux's atomics are always aligned; Milestone 3 decides.
+//
+// Milestone 3 seam: trap entry sets cpu.r to none (one assignment), so a
+// handler's SC can never pair with an LR from before the trap. The
+// privileged spec does not require it, and Linux also clears it itself (a
+// dummy SC on exception return). Until then nothing traps, so nothing does.
 
 import { IllegalInstructionError } from './cpu.js';
 
@@ -228,7 +267,7 @@ const jump = (cpu, word) => {
     cpu.pc += (imm & -2080 | word >> 7 & 30 | word << 4 & 2048) - 4;
 };
 
-/** Registers the RV32IM handlers on a Cpu. */
+/** Registers the RV32IMA handlers on a Cpu. */
 export const rv32i = cpu => {
   // OP-IMM 0x13 and OP 0x33 sit 4 below AUIPC 0x17 and LUI 0x37, and 16
   // above LOAD 0x03 and STORE 0x23.
@@ -238,6 +277,28 @@ export const rv32i = cpu => {
   // MISC-MEM: FENCE and FENCE.I are funct3 0 and 1, the two values with
   // funct3 bits 2:1 clear, so the handler is only that legality check.
   cpu.register(0x0f, (cpu, word) => word >> 13 & 3 && illegal(cpu, word));
+  // AMO (see the header). m and r are locals, declared as spare parameters
+  // so the rd write can be one expression. Legality comes before any Bus
+  // call: funct3 2, a legal funct5, and rs2 0 for LR.
+  cpu.register(0x2f, (cpu, word, m, r) => {
+    const regs = cpu.regs, bus = cpu.bus, funct5 = word >>> 27, a = regs[word >> 15 & 31], rs2 = word >> 20 & 31, b = regs[rs2];
+    (word >> 12 & 7 ^ 2 || funct5 > 3 && funct5 & 3 || funct5 == 2 && rs2) && illegal(cpu, word);
+    // rd is written last: the register store happens after the right side.
+    // SC (funct5 3) stores b only if the reservation is a; rd and cpu.r both
+    // get true (1, failed) or the Bus store's undefined (0, succeeded), so
+    // a device's store() must return nothing.
+    // Everything else loads m first, so a fault there changes nothing. The
+    // four bits of 0x33227640 from bit funct5 up are the alu index: 0 for
+    // ADD (and the unused SWAP and LR), 4, 6 and 7 for XOR, OR and AND
+    // (funct5 4, 8, 12), 2 (SLT) for MIN and MAX, 3 (SLTU) for MINU and MAXU.
+    // The compare picks m for MIN and MINU when m is below b; funct5 bit 2
+    // flips it for MAX and MAXU. Of the rest only SWAP has bit 0 set and
+    // only LR bit 1, and LR reserves a instead of storing.
+    regs[word >> 7 & 31] = funct5 - 3
+      ? (r = alu[0x33227640 >> funct5 & 15](m = bus.go(a, 4) | 0, b),
+        funct5 & 2 ? cpu.r = a : bus.go(a, 4, funct5 & 1 ? b : funct5 > 15 ? r ^ funct5 >> 2 & 1 ? m : b : r), m)
+      : cpu.r = cpu.r !== a || bus.go(a, 4, b);
+  });
   // SYSTEM: once the opcode is 0x73, `word >> 7 & -8193` is zero only for
   // ECALL and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
   // masked out; `>>` makes a word with bit 31 set negative, never zero. Then

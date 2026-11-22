@@ -81,6 +81,18 @@ The registers are an `Int32Array`, so storing a double applies ToInt32: division
 ### One comparison folds in the new legality rule
 `funct7 > !!isOp` accepts funct7 0x01 for OP only; the table index comes from the opcode and funct7 bits. Saves 5 B over a separate "is M" flag. Declaring the helpers in the same `const` as the table saved 6 B more. Total for the eight M instructions: 179 B minified. (#23)
 
+### Atomic ops from the same ALU table
+The nine AMO operations need no code of their own: ADD, XOR, OR and AND are the existing entries, and MIN, MAX, MINU, MAXU are the SLT and SLTU entries plus one flip bit that picks which operand to keep. A packed constant `0x33227640 >> funct5 & 15` holds the table index for all nine ops, so there is no switch. (#24)
+
+### "No reservation" is an unset property
+The LR/SC reservation lives in `cpu.r`. A fresh CPU has it `undefined`, which never equals an address, so the constructor does not change and "no reservation" needs no code. SC writes its result and clears the reservation in one assignment (`cpu.r = cpu.r !== a || bus.go(a, 4, b)`, where `true` stores as 1 and `undefined` as 0). Cost: it relies on a RAM store returning nothing. (#24)
+
+### Spare parameters as local variables
+The handler takes extra parameters `(cpu, word, m, r)` that callers never pass, which gives it local variables without a `let` statement. That let rd become one expression and saved 18 B. Registering the handler inline instead of as a named `const` saved 10 B. (#24)
+
+### The legal funct5 set in one test
+`funct5 > 3 && funct5 & 3` rejects every reserved AMO encoding: only 0 to 3 and the values with both low bits clear are legal. (#24) Total for the A extension: 259 B minified.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

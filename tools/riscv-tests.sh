@@ -1,6 +1,7 @@
 #!/bin/sh
-# Fetch, verify and build the official rv32ui and rv32um riscv-tests (issues
-# #20, #23). Runs INSIDE the toolchain container; use `make riscv-tests`.
+# Fetch, verify and build the official rv32ui, rv32um and rv32ua riscv-tests
+# (issues #20, #23, #24). Runs INSIDE the toolchain container; use
+# `make riscv-tests`.
 #
 # Nothing downloaded is committed: sources go to build/riscv-tests/src/
 # (git-ignored), one file at a time from the commits in tools/riscv-tests/PINS.
@@ -46,10 +47,10 @@ fi
 echo "verified: riscv-tests $RVT_COMMIT, env $RVT_ENV_COMMIT ($(grep -c . "$SUMS") files)"
 [ -z "${RVT_FETCH_ONLY:-}" ] || exit 0
 
-# Upstream's flags (isa/Makefile), except -march: rv32im_zicsr_zifencei
-# instead of rv32g makes the assembler reject any A/F/D/C instruction at build
-# time. rv32ui has no M ops, so one -march serves both suites.
-for s in rv32ui rv32um; do
+# Upstream's flags (isa/Makefile), except -march: rv32ima_zicsr_zifencei
+# instead of rv32g makes the assembler reject any F/D/C instruction at build
+# time. rv32ui and rv32um have no A ops, so one -march serves all three suites.
+for s in rv32ui rv32um rv32ua; do
   # The test names follow `<suite>_sc_tests = \` in the suite's Makefrag:
   # tab-indented, several per line, each line but the last ending in a backslash.
   names="$(awk -v v="^${s}_sc_tests[ \t]*=" '
@@ -61,7 +62,7 @@ for s in rv32ui rv32um; do
 
   n=0
   for t in $names; do
-    riscv32-buildroot-linux-uclibc-gcc -march=rv32im_zicsr_zifencei -mabi=ilp32 \
+    riscv32-buildroot-linux-uclibc-gcc -march=rv32ima_zicsr_zifencei -mabi=ilp32 \
       -static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles \
       -I "$SRC/env/p" -I "$SRC/isa/macros/scalar" -T "$SRC/env/p/link.ld" \
       "$SRC/isa/$s/$t.S" -o "$DIR/$s-p-$t"

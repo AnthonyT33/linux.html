@@ -53,7 +53,7 @@ qemu-boot: ## Boot that image in QEMU, log in, check the kernel version (needs q
 ref-boot: ## Build mini-rv32ima, boot its prebuilt Linux image to a shell, log the result
 	@$(RUN) tools/ref-boot.sh
 
-riscv-tests: ## Fetch, verify and build the rv32ui and rv32um riscv-tests into build/riscv-tests
+riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
 
 # On the host this is two container runs, the riscv-tests build first.
