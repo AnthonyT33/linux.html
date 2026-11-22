@@ -204,6 +204,9 @@ test('JAL jumps by the J offset and links pc + 4 into rd', () => {
   run(jal(0xffffe), 0x801003fe, { links: { 1: PC + 4 } });
   run(jal(-0x100000), 0x7ff00400, { links: { 1: PC + 4 } });
   run(jal(0x7000, 0), PC + 0x7000);
+  run(jal(0x3000, 0), PC + 0x3000);
+  run(jal(0x5000, 0), PC + 0x5000);
+  run(jal(0x6000, 0), PC + 0x6000);
 });
 
 test('every bit of the J immediate lands where the layout puts it, and none of them makes JAL illegal', () => {
@@ -356,6 +359,7 @@ test('the high register numbers work in every position', () => {
   run(jalr(0, 30, 17), 0x80000600, { regs: { 30: RAM_BASE + 0x600 }, links: { 17: PC + 4 } });
   run(br(BLT, 16, 29, 28), PC + 16, { regs: { 29: -1, 28: 0 } });
   run(br(BLTU, 16, 29, 28), PC + 4, { regs: { 29: -1, 28: 0 } });
+  run(br(BEQ, 8, 2, 20), PC + 8, { regs: { 2: 9, 20: 9 } });
 });
 
 // --- illegal encodings ------------------------------------------------------
