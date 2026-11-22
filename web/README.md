@@ -25,7 +25,7 @@ Several functions keep their state or locals in spare default parameters after t
 ## The `boot` contract (#38)
 - The inline script also defines a global `boot(image, dtb)`, and expects `machine` (from `emulator/machine.js`), `loop` and `key` in its scope next to `term`. The packer inlines them.
 - `image` and `dtb` are Uint8Arrays. The unpacker calls `boot` once, after decoding.
-- `boot` builds the machine with an output array `o`, starts `loop(m, o, show, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` on the window and `onpaste` on the document (Window has no `onpaste`: a bare `onpaste=` is a plain variable and never fires).
+- `boot` builds the machine `m` with an output array `o`, starts `loop(m, o, show, Date.now, setTimeout, clearTimeout)` (`Date.now` needs no `this`, so it is passed unbound), and sets `onkeydown` on the window and `onpaste` on the document (Window has no `onpaste`: a bare `onpaste=` is a plain variable and never fires).
 - `keydown`: when `key(e)` gives bytes, the default is prevented and they go to `send`; otherwise the event is left alone, so F5, F12, Ctrl+V, the Ctrl zoom keys and the Meta shortcuts keep working. The key is held in the handler's spare parameter `k`, so it is local.
 - `paste`: the clipboard's text goes to `send`, which turns CRLF and LF into CR. `getData` is called as a tagged template, so its argument is `['text']`, which the browser turns into the string `text`.
 - Poweroff or restart stops the loop and leaves the last output on screen; there is no reboot.
@@ -34,6 +34,13 @@ Several functions keep their state or locals in spare default parameters after t
 - The loop reads `m.h` once at the start of every batch. While it is truthy, a batch does nothing: no steps, no `show`, nothing scheduled, so the loop stops.
 - While held, the inspector may call `m.run(1)` to step and read the machine's state.
 - To resume, clear `m.h` and call `send('')`, which is also the plain wake call (it queues nothing).
+
+## Run controls (#39)
+- `boot` keeps the machine in its spare parameter `m`, so it is a `boot` local, not a page global. The keydown handler tests `e.key` before the `key(e)` path; `key()` gives a falsy value for both keys, so they never reach the guest. Their browser default is not prevented.
+- **F8** pauses and resumes: `m.h ^= 1` (the machine starts with `h` undefined, and `undefined ^ 1` is 1). When that leaves `m.h` falsy, the handler calls `send('')`, so a batch runs at once.
+- **F9** steps one instruction: it sets `m.h` (step pauses, also when the machine was running), calls `m.run(1)` so steps and guest time are counted, and shows the output at once with `show(o.splice(m.run(m.h = 1)))`. This relies on `machine.run` returning undefined on every path: `splice(undefined)` empties `o` from index 0.
+- Input while paused is queued, not dropped: keys and paste still go to `send`, which pushes onto `m.rx`, and the held batch runs nothing. The guest reads the bytes when stepping or after resume.
+- There is no on-page paused indicator and no key hint: while paused the terminal simply stops changing. A Mac keyboard needs Fn+F8 and Fn+F9.
 
 ## Why the page looks the way it does
 - `*{margin:0}` covers both the body's and the `<pre>`'s default margins, so the `<pre>` at `height:100vh` fills the window without a page scrollbar; `overflow:auto` gives it its own.
