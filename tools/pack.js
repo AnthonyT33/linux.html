@@ -13,6 +13,8 @@
 //    minification, so the minifier never sees 2 MB of text.
 // 4. OUT = the template, with its script's content replaced by the result.
 //    OUT is written once, at the end, so a failed build leaves it unchanged.
+//    Before that, tools/netcheck.js checks the template (its comments never
+//    reach OUT) and OUT's text (the inlined modules reach only OUT).
 //
 // Layout: nothing but the split point is stored. machine() places the image
 // at RAM offset 0 and the DTB at its fixed spot itself, so the unpacker only
@@ -48,9 +50,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Script } from 'node:vm';
+import { netcheck } from './netcheck.js';
 
 const [IMAGE, DTB, OUT] = process.argv.slice(2);
 const CAP = 1048576;
+const offline = (what, text) => {
+  const found = netcheck(text);
+  if (found.length) throw new Error(`${what} would load from the network:\n${found.join('\n')}`);
+};
 
 // Sources are read relative to this file, so a copied tree packs its own copy.
 // CRLF checkouts give the same output as LF ones.
@@ -71,6 +78,7 @@ const minify = (code, compress = 'passes=3') => {
 };
 
 const template = read('web/template.html');
+offline('web/template.html', template);
 const start = template.indexOf('<script>') + 8, end = template.indexOf('</script>');
 const emulator = ['memory', 'cpu', 'rv32i', 'clint', 'uart', 'syscon', 'machine'].map((n) => inline('emulator/' + n)).join('\n');
 const inspector = inline('emulator/disasm');
@@ -102,5 +110,6 @@ const report = {
   '1e6 margin': 1e6 - total,
 };
 
+offline(OUT, file);
 writeFileSync(OUT, file);
 console.log(Object.entries(report).map(([k, v]) => `${k}: ${v}`).join('\n'));
