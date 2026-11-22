@@ -1,6 +1,6 @@
 #!/bin/sh
-# Fetch, verify and build the official rv32ui, rv32um and rv32ua riscv-tests
-# (issues #20, #23, #24). Runs INSIDE the toolchain container; use
+# Fetch, verify and build the official rv32ui, rv32um, rv32ua and rv32mi
+# riscv-tests (issues #20, #23, #24, #26). Runs INSIDE the toolchain container; use
 # `make riscv-tests`.
 #
 # Nothing downloaded is committed: sources go to build/riscv-tests/src/
@@ -49,8 +49,8 @@ echo "verified: riscv-tests $RVT_COMMIT, env $RVT_ENV_COMMIT ($(grep -c . "$SUMS
 
 # Upstream's flags (isa/Makefile), except -march: rv32ima_zicsr_zifencei
 # instead of rv32g makes the assembler reject any F/D/C instruction at build
-# time. rv32ui and rv32um have no A ops, so one -march serves all three suites.
-for s in rv32ui rv32um rv32ua; do
+# time. rv32ui and rv32um have no A ops, so one -march serves all four suites.
+for s in rv32ui rv32um rv32ua rv32mi; do
   # The test names follow `<suite>_sc_tests = \` in the suite's Makefrag:
   # tab-indented, several per line, each line but the last ending in a backslash.
   names="$(awk -v v="^${s}_sc_tests[ \t]*=" '
