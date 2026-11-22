@@ -89,3 +89,11 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - A PgUp and PgDn only window (no F2): about 35 B cheaper, but then the view cannot reach "any address" (design.md).
 - `preventDefault` instead of the false return on the window keys: +18 B.
 - 32-bit word rows or a different window size: no clear gain over 16 bytes per row with ASCII.
+
+## Declined in #42 (boot timeline)
+- CPU-event markers (a hook on the first instruction, the first trap, the first userland pc): more bytes and touches the emulator; text markers already pass through the page.
+- Wall-clock times next to counts: a clock read per stage and a format; counts are exact and repeatable.
+- First-instruction and rootfs-mounted stages: no reliable text marker; first instruction is always count 0.
+- Unordered search: would let the userland stages work without boot messages, but `# ` could then be recorded before `login:` and the search also never ends when a stage is missing (the ordered form does not end either).
+- Dropping the "now" line: -19 B, first on the cut-first list if the budget ever gets tight.
+- Recording at F9: spec leaves it unspecified; costs bytes in a second arm.

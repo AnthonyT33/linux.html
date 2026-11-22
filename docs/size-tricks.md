@@ -185,6 +185,11 @@ Two keys in the existing handler, nothing else.
 - The ASCII filter `.replace(/[^ -~]/g,'.')` beats a range test inside the map (+1 to +3 B).
 - Measured and not smaller: a ternary chain for the keys, a merged F9 and nav arm (+6), a named 16-entry array (+4), a cached `c=m.cpu` (costs 8, saves 8), `+('0x'+prompt())` (-8 B but rejects a 0x answer, which the spec requires).
 
+### The boot timeline in 165 B (#42)
+- Counts sit on the machine object (`m[0..3]`) instead of an array (-5 B); the loop callback is `t=>{for(show(t);C<4&&p.textContent.match(k[C]);)h[C++]=h.steps}` style: one `for` both searches and advances, and after the last stage the test is one comparison.
+- String markers passed to `match` become RegExps for free (-3 B against `includes`); safe only while no marker has a regex special character.
+- Measured and not smaller: `K[j]&&` (+1), a `.split` marker list (+1), `${k}` in the template (+2), the now line folded into the map (+4), `every`/`some` (+4/+6).
+
 ### The packer: where the bytes went (#38)
 `tools/pack.js` builds one payload (DTB then image), compresses it once and inlines the emulator. The page costs: unpacker 175 B, template 486 B raw, emulator 4,134 B minified, whole script 5,402 B.
 - Layout header: none. The DTB length is a literal in the unpacker (4 digits with the DTB first; 7 with the image first), and `machine()` already places both parts.
