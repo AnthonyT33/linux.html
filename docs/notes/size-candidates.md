@@ -29,3 +29,6 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 | Already taken: out-of-range `regs[rd + 32]` read/write unifies load and store into one Bus call | about 20 B vs if/else | Relies on `regs` being exactly 32 entries and on no-throw typed-array writes (all engines with DecompressionStream). Costs 3 to 5% of step speed; revisit if the Bus gets a fast RAM path. The if/else version is the readable fallback. |
 | Shared `illegal(cpu, word)` helper | TAKEN in #18 (saved 8 B mangled, 14 compressed) | Third throw site made it pay. |
 | Compute `word >> 20` once | about 4 B mangled, about 0 after compression | Not worth it. |
+
+## Declined in #25 (CSRs)
+- Read-only as "implemented but not in the mask table" instead of CSR bits 11:10 (-8 B): breaks as soon as a read-only CSR (mconfigptr, the counters) becomes a table entry, since writes to it would be ignored instead of illegal.

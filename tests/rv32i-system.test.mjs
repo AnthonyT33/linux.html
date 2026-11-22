@@ -14,7 +14,7 @@
 // cpu.ecall(cpu, word), set after rv32i(cpu) and read when the instruction runs.
 // It sees cpu.pc on the instruction itself. If it returns, step() moves pc past
 // the instruction; if it throws, the error escapes and pc stays put. With no hook
-// the instruction is illegal. Of all SYSTEM words only those two exact encodings
+// the instruction is illegal. Of the funct3 0 SYSTEM words only those two exact encodings
 // are legal: MRET, WFI and every stray bit are rejected first. The CSR instructions
 // (funct3 1 to 3 and 5 to 7) are Zicsr, covered in zicsr.test.mjs; the words here
 // name CSRs 0 and 1, which are not implemented, so they stay illegal.

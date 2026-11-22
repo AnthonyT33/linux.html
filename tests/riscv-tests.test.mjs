@@ -18,7 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
-import { Bus, RAM_BASE } from '../emulator/memory.js';
+import { Bus, RAM_BASE, MemoryAccessError } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
 import { loadElf } from './elf.mjs';
 import { rvtestEnv, run, passed } from './rvtest-env.mjs';
@@ -279,7 +279,7 @@ const csrwMtvecIsNop = wrap(0x73, (real, c, w) => { if (w >>> 20 !== 0x305 || (w
 
 needsBuild('a csrw mtvec that does nothing makes the start-up code trap to address 0 and run(rv32ui-p-simple) throw', () => {
   assert.ok(passed(run(elf('simple'))), 'the unbroken run passes');
-  assert.throws(() => run(elf('simple'), csrwMtvecIsNop));
+  assert.throws(() => run(elf('simple'), csrwMtvecIsNop), MemoryAccessError); // the fetch at mtvec 0
 });
 
 // DIV by zero writes 0 instead of -1, so rv32um-p-div fails at its x/0 cases.

@@ -96,6 +96,15 @@ Handlers take trailing default parameters instead of `const` locals: `(cpu, word
 ### The legal funct5 set in one test
 `funct5 > 3 && funct5 & 3` rejects every reserved AMO encoding: only 0 to 3 and the values with both low bits clear are legal. (#24) Total for the A extension: 259 B minified.
 
+### The CSR file is a typed array indexed by CSR number
+`cpu.c = new Int32Array(4096)` needs no mapping from CSR number to storage, and `misa`'s reset value is one indexed assignment. Which CSRs exist is one object keyed by number whose values are the write masks, so "implemented" and "write mask" are the same lookup. (#25)
+
+### WARL for every CSR in one expression
+`old ^ change & mask` stores the new value only in the bits the mask allows and leaves every other bit alone, for every CSR. `change` is the bits an op flips (RW `src ^ old`, RS `src & ~old`, RC `old & src`); it is 4 B shorter than `old & ~mask | new & mask` and reads the mask once. A read-only CSR has no mask entry, so `& undefined` is 0 and it stores itself. (#25)
+
+### Read-only from the CSR number, "no write" from the field
+Bits 11:10 of a CSR number are 3 for the read-only ones, so `n > 3071` replaces a per-CSR flag. Whether an instruction writes is decided from the rs1 *field* (and CSRRW), not the register value, so `csrr` needs no special case. Total for Zicsr and the CSR file: 276 B minified. (#25)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

@@ -145,15 +145,16 @@
 //
 // The stored value is old & ~mask | new & mask: the bits the mask allows
 // take the new value and every other bit keeps its own, so a device's mip
-// bit or an unwritable mstatus bit survives a guest write. That one
-// expression is the WARL ("write any, read legal") rule for every CSR.
+// bit or an unwritable mstatus bit survives a guest write. That one rule is
+// the WARL ("write any, read legal") behaviour for every CSR. The code uses
+// the equal form old ^ change & mask, where change is the bits the op would
+// flip: RW src ^ old, RS src & ~old, RC old & src (shorter, one mask read).
 //
 // CSRRS and CSRRC (and their I forms) with an rs1 *field* of 0 do not write,
 // even when another register or immediate holds 0; CSRRW(I) always writes.
 // That is how `csrr` reads a read-only CSR, those whose number has bits
 // 11:10 = 3, without a fault, and a write to one is illegal. Every legal
-// step still stores, because a no-write form computes old | 0 or old & ~0,
-// which is old itself: the rule only decides legality. The legality test
+// step still stores, because a no-write form changes no bit (src is 0): the rule only decides legality. The legality test
 // comes first, so an illegal word changes no register, CSR or pc.
 //
 // Milestone 3 seam (#26): trap entry writes mepc, mcause, mtval and mstatus
@@ -377,9 +378,9 @@ export const rv32i = cpu => {
       // is a nonzero rs1 field or CSRRW(I), whose funct3 bit 1 is clear.
       ? !(n in csrMasks) && n - 0xf11 >>> 0 > 3 || n > 3071 && s | ~funct3 & 2
         ? illegal(cpu, word)
-        // A read-only CSR has no mask: ~undefined is -1 and `& undefined` 0,
-        // so its no-write form stores old unchanged.
-        : (cpu.c[n] = old & ~csrMasks[n] | (funct3 & 2 ? funct3 & 1 ? old & ~src : old | src : src) & csrMasks[n], old)
+        // A read-only CSR has no mask: `& undefined` is 0, so its no-write
+        // form stores old unchanged.
+        : (cpu.c[n] = old ^ (funct3 & 2 ? funct3 & 1 ? old & src : src & ~old : src ^ old) & csrMasks[n], old)
       // Once the opcode is 0x73, `word >> 7 & -8193` is zero only for ECALL
       // and EBREAK. EBREAK's one extra bit, 20, lands on bit 13 and is
       // masked out; `>>` makes a word with bit 31 set negative, never zero.
