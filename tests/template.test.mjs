@@ -32,9 +32,8 @@ test('P2 the page has only the allowed tags, one pre, one style and one attribut
   assert.ok(!text.includes('<!--'));
 });
 
-test('P3 the inline script keeps one model across show calls, sets text only through textContent and scrolls to the end', async () => {
-  const { term } = await import('../web/term.js');
-  const script = html().match(/<script>([\s\S]*?)<\/script>/)[1];
+// A <pre> that clamps scrollTop to the current scrollHeight, as a browser does, and refuses any markup route.
+function stubPage() {
   const pre = {
     textContent: '',
     _top: 0,
@@ -50,6 +49,13 @@ test('P3 the inline script keeps one model across show calls, sets text only thr
     querySelector: () => pre,
     getElementsByTagName: () => [pre],
   };
+  return { pre, document };
+}
+
+test('P3 the inline script keeps one model across show calls, sets text only through textContent and scrolls to the end', async () => {
+  const { term } = await import('../web/term.js');
+  const script = html().match(/<script>([\s\S]*?)<\/script>/)[1];
+  const { pre, document } = stubPage();
   const ctx = vm.createContext({ term, document });
   vm.runInContext(script, ctx);
   const show = vm.runInContext('show', ctx);
@@ -72,4 +78,77 @@ test('P4 term.js is free of imports and of DOM and Node names, and has an export
     assert.ok(!new RegExp('\\b' + name + '\\b').test(code), name);
   }
   assert.ok(/\bexport\b/.test(code));
+});
+
+// The inline script against a fake machine that prints "hi" on its first run, and fake timers that never fire.
+async function bootedPage() {
+  const { term } = await import('../web/term.js');
+  const { loop, key } = await import('../web/loop.js');
+  const script = html().match(/<script>([\s\S]*?)<\/script>/)[1];
+  const { pre, document } = stubPage();
+  const calls = { machine: [], ids: [], clears: [] };
+  const listeners = {};
+  let out, first = true;
+  const m = {
+    rx: [], stopped: 0, cpu: {}, timer: { r: undefined, tick() {} }, h: false,
+    run() { if (first) { first = false; out(104); out(105); } },
+  };
+  const machine = (i, d, o) => { calls.machine.push([i, d, o]); out = o; return m; };
+  const setTimeout = () => { calls.ids.push(100 + calls.ids.length); return calls.ids.at(-1); };
+  const clearTimeout = (id) => calls.clears.push(id);
+  const addEventListener = (type, fn) => { listeners[type] = fn; };
+  document.addEventListener = addEventListener;
+  const ctx = vm.createContext({ term, loop, key, Date, performance, document, setTimeout, clearTimeout, machine, addEventListener });
+  vm.runInContext(script, ctx);
+  const image = new Uint8Array(3), dtb = new Uint8Array(4);
+  vm.runInContext('boot', ctx)(image, dtb);
+  const handler = (type) => [ctx['on' + type], document['on' + type], listeners[type]].find((f) => typeof f === 'function');
+  return { m, pre, calls, image, dtb, handler };
+}
+
+const keyEvent = (key, mods = {}) => {
+  const e = { key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods, prevented: 0 };
+  e.preventDefault = () => { e.prevented++; };
+  return e;
+};
+
+test('P5 boot wires the machine, the loop and keydown: mapped keys reach the guest and are prevented, unmapped keys are left to the browser', async () => {
+  const { m, pre, calls, image, dtb, handler } = await bootedPage();
+  assert.equal(calls.machine.length, 1);
+  assert.strictEqual(calls.machine[0][0], image);
+  assert.strictEqual(calls.machine[0][1], dtb);
+  assert.equal(typeof calls.machine[0][2], 'function');
+  assert.equal(pre.textContent, 'hi');
+  assert.ok(calls.ids.length >= 1, 'setTimeout was called');
+
+  const keydown = handler('keydown');
+  assert.equal(typeof keydown, 'function', 'a keydown handler');
+  const a = keyEvent('a');
+  keydown(a);
+  assert.equal(m.rx.at(-1), 97);
+  assert.equal(a.prevented, 1);
+  assert.ok(calls.clears.includes(calls.ids[0]), 'clearTimeout got the id setTimeout returned: ' + calls.clears);
+
+  const before = [...m.rx];
+  const shift = keyEvent('Shift', { shiftKey: true });
+  keydown(shift);
+  assert.equal(shift.prevented, 0);
+  assert.deepStrictEqual(m.rx, before);
+
+  const ctrlC = keyEvent('c', { ctrlKey: true });
+  keydown(ctrlC);
+  assert.equal(m.rx.at(-1), 3);
+  assert.equal(ctrlC.prevented, 1);
+});
+
+test('P6 boot wires paste: the clipboard text, read as text, goes to the guest with its CRLF as CR', async () => {
+  const { m, handler } = await bootedPage();
+  const paste = handler('paste');
+  assert.equal(typeof paste, 'function', 'a paste handler');
+  const asked = [];
+  const before = m.rx.length;
+  paste({ clipboardData: { getData: (type) => (asked.push(type), 'ls\r\n') }, preventDefault() {} });
+  assert.deepStrictEqual(m.rx.slice(before), [108, 115, 13]);
+  assert.equal(asked.length, 1);
+  assert.ok(['text', 'text/plain'].includes(String(asked[0])), 'getData asked for ' + asked[0]);
 });
