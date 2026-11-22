@@ -427,6 +427,10 @@ fragwith '# comment line\nCONFIG_LHTML_A=y\n# CONFIG_LHTML_OFF is not set \n'
 t "B9l a not-set line with a trailing space is rejected, not skipped"
 fragfail "# CONFIG_LHTML_OFF is not set " "$NOTCONFIG"
 fin
+fragwith '# comment line\nCONFIG_LHTML_A=y\n# CONFIG_LHTML_OFF  is not set\n' '$a CONFIG_LHTML_OFF=y'
+t "B9q a not-set line with two spaces before "is", over an option olddefconfig turned on, is rejected whole"
+fragfail "# CONFIG_LHTML_OFF  is not set" "$NOTCONFIG"
+fin
 
 # CRLF lines (a Windows checkout) mean the same as LF lines, and no message or config line keeps the CR.
 CRLFRAG='# comment line\r\nCONFIG_LHTML_A=y\r\nCONFIG_LHTML_N=1\r\n# CONFIG_LHTML_OFF is not set\r\n\r\n'
