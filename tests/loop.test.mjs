@@ -272,15 +272,15 @@ test('K2 key returns a falsy value for modifier, function and navigation keys, C
 
 test('K3 Ctrl with a 1-character key below @ is left to the browser, Ctrl with a key from @ up maps to its code & 31, and AltGr types its character', async () => {
   const { key } = await import('../web/loop.js');
-  for (const k of ['-', '0', '+', '=', ' ']) {
+  for (const k of ['-', '0', '+', '=', ' ', '?', '>']) {
     const e = ev(k, { ctrlKey: true });
     assert.ok(!key(e), JSON.stringify(e) + ' gave ' + JSON.stringify(key(e)));
   }
   const rows = [
-    [ev('[', { ctrlKey: true }), ''],
-    [ev('_', { ctrlKey: true }), ''],
-    [ev('@', { ctrlKey: true }), ' '],
-    [ev('c', { ctrlKey: true }), ''],
+    [ev('[', { ctrlKey: true }), '\x1b'],
+    [ev('_', { ctrlKey: true }), '\x1f'],
+    [ev('@', { ctrlKey: true }), '\x00'],
+    [ev('c', { ctrlKey: true }), '\x03'],
     [ev('#', { ctrlKey: true, altKey: true }), '#'],
     [ev('-', { ctrlKey: true, altKey: true }), '-'],
   ];
