@@ -43,7 +43,7 @@ Each item is a recommended default. The owner may overrule any of them.
      - (a) a key must bring guest time to the deadline, and skip-then-sleep does that;
      - (b) while `rx` is non-empty, idle never sleeps: the loop keeps fast-forwarding until the guest reads the byte;
      - (c) after each `send`, one more idle sleep is skipped. The polled driver sends the echo at the *following* poll, and this keeps that echo from waiting a full poll period.
-   - [ASSUMPTION, not verified live] P is about 50 to 75 ms. That figure comes from `uart_poll_timeout` at 9600 baud with a 128-byte FIFO. LB reports the real figure.
+   - [ASSUMPTION; measured later by LB: P is 4 to 7 ms] P was first estimated at 50 to 75 ms. That figure comes from `uart_poll_timeout` at 9600 baud with a 128-byte FIFO. LB reports the real figure.
    - If LB shows P ≤ 30 ms, (c) is the first thing to cut (about 15 B).
 4. **Yield with `setTimeout` [recommended].**
    - The browser's 4 ms clamp on nested timers costs about 15 to 20% of throughput while the guest is busy (S = 20).
@@ -297,7 +297,7 @@ Setup:
 Keys are sent as `send(key(event))`. Stages, each with its own failure message:
 - **LB1.** The output ends with `login: `. Guard 2e9 steps.
 - **LB2.** `root` then Enter → the output ends with `# `.
-- **LB3 idle.** From here, pump until `slept` has grown by at least 2,000 ms → at most 1,000,000 steps ran. Guard 2e6 steps. Diagnostics: idle steps per second, and the minimum, median and maximum delay (P).
+- **LB3 idle.** From here, pump until `slept` has grown by at least 2,000 ms → at most 2,000,000 steps ran (the reference guest costs about 1.02 M: P is 4 to 7 ms, not the 50 to 75 ms first assumed). Guard 2e6 steps. Diagnostics: idle steps per second, and the minimum, median and maximum delay (P).
 - **LB4 idle echo.** `e` → `e` appears within 100 virtual ms, measured with `now()`. Then Backspace → the term's last line is `~ # `. Diagnostic: the latency.
 - **LB5 busy echo.**
   - Type `while :; do :; done`, then Enter.
