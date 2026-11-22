@@ -177,6 +177,14 @@ Two keys in the existing handler, nothing else.
 - `show(o,...)` instead of `show([],...)` on F8 (-1 B), valid because `o` is empty there.
 - Measured and not smaller: `' \n'[+!(i%8)]`, a literal `[768,...]` list, subarray or string CSR tables, folding priv into the map.
 
+### The memory view in 473 B (#41)
+- One concatenation, one join: `P()` returns an array and the map and view are `.concat`ed before a single `.join` (separate joins +6 B).
+- The key arm is an object lookup built only while held: `m.h&&c in(n={...})` (`in` binds tighter than `&&`). F2 is `n` itself, still undefined while the table is built, so `??` falls through to `parseInt(prompt(),16)||B`.
+- `i` (the image) is reused to hold a1 once `machine()` is done with it; the base is `B=2**31`.
+- `r+j^1<<31` as the RAM index: ToInt32 does the wrap, so out-of-RAM is just undefined (no bounds check).
+- The ASCII filter `.replace(/[^ -~]/g,'.')` beats a range test inside the map (+1 to +3 B).
+- Measured and not smaller: a ternary chain for the keys, a merged F9 and nav arm (+6), a named 16-entry array (+4), a cached `c=m.cpu` (costs 8, saves 8), `+('0x'+prompt())` (-8 B but rejects a 0x answer, which the spec requires).
+
 ### The packer: where the bytes went (#38)
 `tools/pack.js` builds one payload (DTB then image), compresses it once and inlines the emulator. The page costs: unpacker 175 B, template 486 B raw, emulator 4,134 B minified, whole script 5,402 B.
 - Layout header: none. The DTB length is a literal in the unpacker (4 digits with the DTB first; 7 with the image first), and `machine()` already places both parts.

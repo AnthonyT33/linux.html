@@ -81,3 +81,11 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - A low-rate panel refresh while running: costs a timer and breaks "nothing runs while the guest runs"; revisit with the boot timeline (#42).
 - A mnemonic-only mini decoder (about 300 to 500 B) in place of `disasm.js` (1,317 B): loses operands and duplicates a decoder that is golden-tested.
 - The fetch-fault guard (about 20 B) stays; it was the first thing to cut if the budget had been tight.
+
+## Declined in #41 (memory view)
+- pc and sp lines in the map (about +25 to 50 B): the CPU panel shows both and Home and End jump to them.
+- Showing the initramfs: needs a symbol table or a scan of the image.
+- Typing hex digits to navigate instead of `prompt()`: a key state machine, more bytes than the one-line prompt.
+- A PgUp and PgDn only window (no F2): about 35 B cheaper, but then the view cannot reach "any address" (design.md).
+- `preventDefault` instead of the false return on the window keys: +18 B.
+- 32-bit word rows or a different window size: no clear gain over 16 bytes per row with ASCII.
