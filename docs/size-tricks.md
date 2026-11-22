@@ -36,6 +36,24 @@ No alignment checks (the bus already reads byte by byte, so misaligned access ju
 ### One access path in the bus
 RAM is just the first entry of the device table, so there is no special case for it; all loads and stores go through one function that takes the width as a number. Error messages are short. (#15)
 
+### Jump by `target - 4`
+`Cpu.step()` always adds 4 to `pc` after a handler. A taken branch or jump sets `pc = target - 4` and lets that same `+ 4 >>> 0` finish the job, so `cpu.js` needs no jump path, no return value from handlers and no second `pc` write. Also keeps `pc` an unsigned Number across the 2^32 wrap. (`emulator/rv32i.js`, #18)
+
+### Branch conditions from the ALU table
+`BEQ/BNE/BLT/BGE/BLTU/BGEU` need no compare table of their own. `alu[funct3 >> 1](a, b, 1)` gives `a - b` (zero when equal), signed less-than, or unsigned less-than from entries that already exist, and one bit of the constant `0x52` flips the result for the "not" forms (`BNE`, `BGE`, `BGEU`). Dense, but 23 bytes smaller than a nested ternary and the same speed (measured). (#18)
+
+### One bitmask for every reserved encoding in a handler
+BRANCH, JALR and JAL share one handler, and one constant (`0xfe0c`, indexed by `funct3` plus two opcode bits) says which `funct3` values are reserved for each opcode. (#17, #18)
+
+### One shared `word >> 20`
+The sign-extended top 12 bits serve as the I offset, the base of the S, B and J immediates (patched with a few more masks), and the rs2 field. Computing it once saved 9 to 10 bytes. (#17, #18)
+
+### A shared `illegal` helper once it pays
+Two `throw new IllegalInstructionError(cpu.pc, word)` sites were cheaper inline; with a third (#18) a helper saves 8 bytes minified, 14 with compression. Count before extracting. (#18)
+
+### `.map` over `for..of` for the registration list
+`[0x63, 0x67, 0x6f].map(...)` saved 4 bytes over a `for..of` loop, and an explicit list leaves unregistered opcodes (like 0x6B) unregistered. (#18)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
