@@ -1,0 +1,23 @@
+# Emulator size candidates
+
+Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tight (see `docs/SIZE.md` and the "Size is the primary goal" rule in `.claude/PROJECT.md`). Numbers are estimates of minified bytes; re-measure before acting.
+
+## From #15 (skeleton: `memory.js`, `cpu.js`)
+
+- Shorter error messages: the reviewer's optional trim was about 12 B. Not taken.
+- Switch the spec's size threshold to a mangled measure once `make size` can minify the emulator. The rough "stripped" figure overstates real size because it keeps descriptive local names.
+
+## From #16 (`rv32i.js`, about 673 B stripped, roughly 450 to 500 B mangled)
+
+| Idea | Saves | Cost |
+|---|---|---|
+| Replace the 8 arrow functions in `alu` with one arrow returning an 8-entry array literal, indexed by funct3 | about 50 B | Computes all 8 results and allocates an array on every ALU instruction, in the hottest loop. Benchmark first. |
+| Fold LUI/AUIPC into `arith` with a branch on opcode bit 2, dropping the `upper` handler | 15 to 20 B | Mixes two formats in one handler; less readable. |
+| Inline `arith` and `upper` into the registration loop | about 15 B | Anonymous handlers; harder to read and debug. |
+| Drop legality checks for reserved encodings (OP `funct7` other than 0x00/0x20, shift `funct7`) | an estimated 80 to 100 B | Reserved encodings would run as a valid instruction instead of trapping. Real compilers never emit them, so boot is unaffected. Needs the spec and the X1 to X3 tests relaxed. |
+
+## Habits that keep paying
+
+- Registration loops beat repeated `register` calls.
+- One shared decode/ALU path for formats that differ only in operand source.
+- Short error text; every message string ships.
