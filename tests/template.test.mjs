@@ -106,7 +106,7 @@ async function bootedPage() {
   // HTMLElement), so assigning a bare global onpaste makes a plain variable that no event ever reaches.
   const windowHas = new Set(['keydown']);
   const handler = (type) => [windowHas.has(type) ? ctx['on' + type] : undefined, document['on' + type], listeners[type]].find((f) => typeof f === 'function');
-  return { m, pre, calls, image, dtb, handler };
+  return { m, pre, calls, image, dtb, handler, ctx };
 }
 
 const keyEvent = (key, mods = {}) => {
@@ -154,4 +154,12 @@ test('P6 boot wires paste: the clipboard text, read as text, goes to the guest w
   assert.deepStrictEqual(m.rx.slice(before), [108, 115, 13]);
   assert.equal(asked.length, 1);
   assert.ok(['text', 'text/plain'].includes(String(asked[0])), 'getData asked for ' + asked[0]);
+});
+
+test('P7 a key press leaves no global k behind: the handler keeps its mapped key local', async () => {
+  const { m, handler, ctx } = await bootedPage();
+  handler('keydown')(keyEvent('a'));
+  assert.equal(m.rx.at(-1), 97, 'the key reached the guest, so the handler ran');
+  assert.ok(!Object.prototype.hasOwnProperty.call(ctx, 'k'), 'the context has an own property k: ' + JSON.stringify(ctx.k));
+  assert.equal(vm.runInContext('typeof k', ctx), 'undefined');
 });
