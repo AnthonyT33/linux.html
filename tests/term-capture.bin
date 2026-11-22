@@ -1,0 +1,70 @@
+[    0.000000] Linux version 6.1.14 (cnlohr@cnlohr-1520) (riscv32-buildroot-linux-uclibc-gcc.br_real (Buildroot 2023.02-145-gf6c5488ad2) 12.2.0, GNU ld (GNU Binutils) 2.38) #4 Sat Mar 25 09:20:08 EDT 2023
+[    0.000000] Machine model: riscv-minimal-nommu,qemu
+[    0.000000] earlycon: uart8250 at MMIO 0x10000000 (options '1000000')
+[    0.000000] printk: bootconsole [uart8250] enabled
+[    0.000000] Zone ranges:
+[    0.000000]   Normal   [mem 0x0000000080000000-0x0000000083ffefff]
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000080000000-0x0000000083ffefff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x0000000083ffefff]
+[    0.000000] riscv: base ISA extensions aim
+[    0.000000] riscv: ELF capabilities aim
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 16255
+[    0.000000] Kernel command line: earlycon=uart8250,mmio,0x10000000,1000000 console=ttyS0
+[    0.000000] Dentry cache hash table entries: 8192 (order: 3, 32768 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 4096 (order: 2, 16384 bytes, linear)
+[    0.000000] Sorting __ex_table...
+[    0.000000] mem auto-init: stack:off, heap alloc:off, heap free:off
+[    0.000000] Memory: 61384K/65532K available (1487K kernel code, 281K rwdata, 157K rodata, 1464K init, 145K bss, 4148K reserved, 0K cma-reserved)
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] riscv-intc: 32 local interrupts mapped
+[    0.000000] clint: clint@11000000: timer running at 1000000 Hz
+[    0.000000] clocksource: clint_clocksource: mask: 0xffffffffffffffff max_cycles: 0x1d854df40, max_idle_ns: 3526361616960 ns
+[    0.000000] sched_clock: 64 bits at 1000kHz, resolution 1000ns, wraps every 2199023255500ns
+[    0.110592] Console: colour dummy device 80x25
+[    0.132096] Calibrating delay loop (skipped), value calculated using timer frequency.. 2.00 BogoMIPS (lpj=10000)
+[    0.156672] pid_max: default: 4096 minimum: 301
+[    0.256000] Mount-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.278528] Mountpoint-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.922624] devtmpfs: initialized
+[    1.401856] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    1.426432] futex hash table entries: 16 (order: -5, 192 bytes, linear)
+[    3.145728] clocksource: Switched to clocksource clint_clocksource
+[    7.699456] workingset: timestamp_bits=30 max_order=14 bucket_order=0
+[   32.930816] Serial: 8250/16550 driver, 1 ports, IRQ sharing disabled
+[   33.246208] printk: console [ttyS0] disabled
+[   33.267712] 10000000.uart: ttyS0 at MMIO 0x10000000 (irq = 0, base_baud = 1048576) is a XR16850
+[   33.299456] printk: console [ttyS0] enabled
+[   33.299456] printk: console [ttyS0] enabled
+[   33.328128] printk: bootconsole [uart8250] disabled
+[   33.328128] printk: bootconsole [uart8250] disabled
+[   34.727936] Freeing unused kernel image (initmem) memory: 1464K
+[   34.742272] This architecture does not have kernel memory protection.
+[   34.758656] Run /init as init process
+
+Welcome to Buildroot
+buildroot login: root
+Jan  1 00:00:59 login[29]: root login on 'console'
+~ # uname -a
+Linux buildroot 6.1.14 #4 Sat Mar 25 09:20:08 EDT 2023 riscv32 GNU/Linux
+~ # ls /
+[1;34mbin[m      [1;32minit[m     [1;36mlinuxrc[m  [1;34mopt[m      [1;34mrun[m      [1;34mtmp[m
+[1;34mdev[m      [1;34mlib[m      [1;34mmedia[m    [1;34mproc[m     [1;34msbin[m     [1;34musr[m
+[1;34metc[m      [1;36mlib32[m    [1;34mmnt[m      [1;34mroot[m     [1;34msys[m      [1;34mvar[m
+~ # cat /proc/cpuinfo
+processor	: 0
+hart		: 0
+isa		: rv32ima
+mmu		: none
+mvendorid	: 0x0
+marchid		: 0x0
+mimpid		: 0x0
+
+~ # echx[Jo hi
+hi
+~ # clear
+[H[J~ # echo done
+done
+~ # 
