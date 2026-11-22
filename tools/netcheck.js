@@ -18,7 +18,9 @@ const REST = String.raw`[^\s"'\`<>)]*`;
 // included: a `\s*` before a lookahead could give back a space and let
 // `url( "data:,x" )` pass the test on the space instead.
 const RULES = [
-  ['scheme', `[a-z][a-z0-9+.-]*://${REST}`, 'i'],
+  // Linear: a lookbehind plus a split prefix. The plain `[a-z][a-z0-9+.-]*://` is quadratic on a long
+  // letter run (2 MB of `A` took about an hour), and a lookbehind alone would miss `1http://x`.
+  ['scheme', `(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*://${REST}`, 'i'],
   ['protocol-relative', `(?<=^|["'\`=(\\s])//[a-z0-9]${REST}`, 'i'],
   // JS names are case-sensitive; Worker also covers SharedWorker and serviceWorker.
   ['api', String.raw`fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|Worker|import\s*\(`, ''],
