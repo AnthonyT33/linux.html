@@ -144,6 +144,17 @@ Tried and rejected: template literal with newline separators (+20 B, terser esca
 - The hook is an unset property called with `?.`, so no constructor change; it reads the cause back from the CSR array, so no extra local.
 - `f` gets no arguments; the consumer holds the cpu (-4 B against `f(cpu)`).
 
+### The terminal in 298 B: one `forEach`, one ternary chain (#36)
+`web/term.js` is 298 B minified (234 gzipped); `web/template.html` is 290 B raw. The model is one function whose state is spare default parameters (`lines, row, col, esc`), so callers must call `term()` with no arguments.
+- CR, BS and TAB are one subtraction: `col -= byte==13 ? col : byte==8 ? col>0 : byte==9 && col%8-8`. Any other control byte subtracts `false` (0), so "ignore other C0" costs nothing. Beat `(c|7)+1` and `c+8&-8`.
+- `++col` inside the right-hand `slice` does the col+1 step and skips the replaced character in one go.
+- Escape state in one variable: 0 text, 2 just after ESC (then `esc = byte==91`), `true` inside a CSI; a CSI ends at the first byte `> 63`. Saved 3 B over `esc = byte==91 && 2`.
+- `J` is `lines.splice(row, 1e9, lines[row].slice(0, col))`: cut the line and drop everything below in one call.
+- Scrollback: `lines[++row] ??= ''` then `1e3 in lines && lines.shift(row--)`; `shift` ignores its argument, which saves 3 B.
+- `bytes.forEach` instead of `for...of`: about 6 B, at the cost of accepting only arrays and typed arrays.
+- Page: `color-scheme:dark` for a dark canvas and light text is 9 B shorter than `background` plus `color`; `join` as a tagged template; `scrollTop = 1e9` relies on the browser clamping to the end; no explanatory comments in the page (they go in `web/README.md`: the page measure is raw bytes).
+Costs: the ternary chain is dense (every trick has a comment); unspecified bytes (0x7F to 0xFF, parameters on H and J) behave however the cheapest code does.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

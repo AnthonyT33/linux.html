@@ -46,3 +46,10 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - Reusing the catch's `e` for the hook's cause (-3 B mangled, +1 B gzip): changes `step()` beyond the hook call.
 - One loop with `f?.()` (about -25 B): a test per instruction on the hot path.
 - Known limit: a negative or fractional `n` hangs `run`; callers pass a non-negative integer or Infinity.
+
+## Declined in #36 (terminal)
+- Reversed comparisons (`x-8 ? ... : ...` for `x==8 ? ...`): 5 B smaller minified, 1 B larger gzipped, harder to read.
+- Trimming the scrollback once per `write` instead of per LF: 3 to 4 B, but it differs from the spec inside one write.
+- Let the document scroll instead of the `<pre>` (drop `height:100vh;overflow:auto`, use `scrollTo(0,1e9)`): about 28 B raw. Breaks the spec contract "own overflow:auto" and the P3 stub; revisit with the inspector layout in #39.
+- `<pre id=p>` named access instead of `document.body.firstChild`: about 22 B. Fragile once #38 inlines and mangles.
+- Known limit: line length is unbounded (a guest can grow one string with no LF or with thousands of TABs); cap it only if the inspector shows a real problem.

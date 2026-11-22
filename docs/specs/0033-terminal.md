@@ -72,7 +72,7 @@ No persistent data, no access control, no multi-row operation, no pin registry (
 
 **Model contract (`web/term.js`).**
 - `term()` takes no arguments and returns `write`. Each call to `term()` has its own state.
-- `write(bytes)` takes any iterable of integers 0 to 255 (Uint8Array or Array). It processes them in order and returns the current lines: an Array of strings, at least one, with no `\n` inside a string.
+- `write(bytes)` takes an Array or typed array (anything with `forEach`) of integers 0 to 255; a bare iterator is not accepted (reviewer-approved narrowing, about 6 B). It processes them in order and returns the current lines: an Array of strings, at least one, with no `\n` inside a string.
 - State persists across `write` calls, so a sequence may be split anywhere.
 - The cursor is (row, col). A fresh model is `[""]` at (0, 0). col may exceed the line's length.
 
@@ -94,7 +94,7 @@ No persistent data, no access control, no multi-row operation, no pin registry (
   - defines `show(bytes)`, which feeds the bytes and then sets the `<pre>`'s `textContent` to the lines joined with `\n`;
   - after that, sets the `<pre>`'s `scrollTop` to at least its `scrollHeight`, so the last line is in view.
 - The `<pre>` is found by one of `document.body.firstChild`, `document.body.firstElementChild`, `document.body.children[0]`, `document.querySelector('pre')` or `document.getElementsByTagName('pre')[0]`. A tagged-template call with `pre` is fine.
-- CSS (reviewer-checked, not tested): margin 0 on body; the `<pre>` fills the viewport, has its own `overflow: auto`, a dark background and light text, and wraps long lines anywhere (pre-wrap plus `word-break: break-all` or `overflow-wrap: anywhere`).
+- CSS (reviewer-checked, not tested): margin 0 on body; the `<pre>` fills the viewport, has its own `overflow: auto`, a dark background and light text (a dark canvas from `color-scheme:dark` counts), and wraps long lines anywhere (pre-wrap plus `word-break: break-all` or `overflow-wrap: anywhere`).
 
 **Trust boundary.** Every byte is guest-controlled.
 - Guest text reaches the DOM only through `textContent`: never `innerHTML`, `insertAdjacentHTML`, `document.write` or `eval`. So `<b>` or `<script>` in the output is shown as text (P3 c).
