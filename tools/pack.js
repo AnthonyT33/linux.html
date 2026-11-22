@@ -7,7 +7,7 @@
 //    own script, then web/unpack.js, become one classic script. Every module
 //    comes after the ones it imports.
 // 2. Check that it compiles as a classic script, then minify it with terser.
-// 3. Payload: P = DTB then IMAGE, gzipped once at zlib level 9, then base64
+// 3. Payload: P = DTB then IMAGE, gzipped once by GNU `gzip -9n`, then base64
 //    with the padding dropped. It goes into the unpacker's string after
 //    minification, so the minifier never sees 2 MB of text.
 // 4. OUT = the template, with its script's content replaced by the result.
@@ -21,7 +21,9 @@
 // file (`import { a, b } from './x.js';`, no `as`), and are deleted. The only
 // exports are `export const|let|function|class`, and lose the `export`. Any
 // other form is left in place, so the compile check below fails the build;
-// so does a top-level name declared twice. The modules then run as sloppy
+// so does a top-level const, let or class name declared twice. Two top-level
+// functions of one name are not caught (a classic script allows them), so
+// function names must stay unique by hand. The modules then run as sloppy
 // classic-script code, not as strict modules.
 //
 // Reserved names. The template assigns the page globals t, p, show and boot
@@ -36,10 +38,14 @@
 // in the toolchain image (tools/terser). Why ascii_only: raw ESC and DEL
 // bytes would be HTML parse errors, so every output byte is printable ASCII
 // or LF. Why a string literal for the payload: see web/unpack.js.
+//
+// Why GNU gzip, not node:zlib: Node bundles Chromium's zlib fork, whose
+// level 9 is about 1.7% larger on the reference payload (1,587,997 B against
+// 1,561,234 B). -n drops the name and time and gzip writes a fixed OS byte,
+// so the output does not depend on the host or its Node.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { gzipSync } from 'node:zlib';
 import { Script } from 'node:vm';
 
 const [IMAGE, DTB, OUT] = process.argv.slice(2);
@@ -49,7 +55,7 @@ const CAP = 1048576;
 // CRLF checkouts give the same output as LF ones.
 const read = (name) => readFileSync(new URL('../' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const inline = (name) => read(name + '.js')
-  .replace(/^import \{[\w ,]*\} from '\.\/\w+\.js';\n/gm, '')
+  .replace(/^import \{ \w+(, \w+)* \} from '\.\/\w+\.js';\n/gm, '')
   .replace(/^export (?=(const|let|function|class) )/gm, '');
 
 // A shell finds the terser launcher on PATH on every host (terser.cmd on
@@ -70,7 +76,9 @@ const code = [emulator, inline('web/term'), inline('web/loop'), template.slice(s
 new Script(code, { filename: 'linux.html script' });
 
 const image = readFileSync(IMAGE), dtb = readFileSync(DTB);
-const gzip = gzipSync(Buffer.concat([dtb, image]), { level: 9 });
+const gz = spawnSync('gzip', ['-9n'], { input: Buffer.concat([dtb, image]), maxBuffer: 64 << 20 });
+if (gz.status !== 0) throw new Error('gzip -9n failed (GNU gzip must be on PATH): ' +(gz.error || gz.stderr));
+const gzip = gz.stdout;
 const base64 = gzip.toString('base64').replace(/=+$/, '');
 // SPLIT first: the payload itself may happen to contain the text "SPLIT".
 const script = minify(code).replaceAll('SPLIT', dtb.length).replace('PAYLOAD', `"${base64}"`);

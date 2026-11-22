@@ -20,6 +20,8 @@
 //   the tests, and older browsers lack fromBase64.
 // - A Response wraps the bytes (shorter than a Blob's stream()), and another
 //   reads the decompressed stream back with bytes(), already a Uint8Array.
+//   bytes() sets the browser floor: Chrome 132+, Firefox 128+, Safari 18+
+//   (DecompressionStream alone is lower); #43's matrix checks it.
 // - slice copies where subarray would not, but is 3 B shorter at each use.
 new Response(new Response(Uint8Array.from(atob(PAYLOAD), c => c.charCodeAt())).body.pipeThrough(new DecompressionStream('gzip')))
   .bytes().then(p => boot(p.slice(SPLIT), p.slice(0, SPLIT)))
