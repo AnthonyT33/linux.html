@@ -216,3 +216,32 @@ test('a guest store of 1 to msip raises MSIP and the following step takes the so
 
   expectTrap(cpu, 0x80000003, 0, { mepc: PC + 4, mstatus: 0x1880 });
 });
+
+// --- r, the ticks left until mtimecmp ---------------------------------------------
+
+test('r is mtimecmp minus mtime over 64 bits after every tick and store, NaN while mtimecmp is unset, and MTIP is exactly r <= 0', () => {
+  const { dev, wr, mip } = rig();
+  const same = (actual, expected, label) => assert.ok(actual === expected, label + ': ' + actual);
+  assert.ok(!(dev.r > 0), 'fresh device r ' + dev.r);
+
+  dev.tick(5);
+  assert.ok(Number.isNaN(dev.r), 'a: mtimecmp unset, r ' + dev.r);
+
+  wr(CMP_LO, 1000);
+  wr(CMP_HI, 0);
+  same(dev.r, 995, 'b: 1000 - 5');
+
+  dev.tick(990);
+  same(dev.r, 5, 'c: 1000 - 995');
+  assert.equal(mip(), 0, 'c: MTIP clear at r 5');
+  dev.tick(5);
+  same(dev.r, 0, 'c: r 0');
+  assert.equal(mip(), MTIP, 'c: MTIP set at r 0');
+  dev.tick(3);
+  same(dev.r, -3, 'c: r -3');
+  assert.equal(mip(), MTIP, 'c: MTIP set at r -3');
+
+  wr(CMP_HI, 1);
+  same(dev.r, 2 ** 32 + 1000 - 1003, 'd: the high word counts');
+  assert.equal(mip(), 0, 'd: MTIP clear');
+});

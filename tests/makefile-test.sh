@@ -45,11 +45,29 @@ grep -q 'steps to login:' "$T/test" && ok "make test ran the boot test (its diag
 [ -f build/dts/ref.dtb ] && ok "make test left build/dts/ref.dtb" || bad "make test left build/dts/ref.dtb"
 cmp -s docs/notes/ref-machine.dts "$T/ref-machine.dts" && ok "make test leaves docs/notes/ref-machine.dts byte-identical" || bad "make test leaves docs/notes/ref-machine.dts byte-identical"
 
-# --- size and the default target refuse clearly ------------------------------
-for t in size ""; do
-  if inside $t > "$T/nyi" 2>&1; then bad "make ${t:-<default>} exits non-zero"
-  else grep -qi 'not yet implemented' "$T/nyi" && ok "make ${t:-<default>} says not yet implemented" || bad "make ${t:-<default>} message"; fi
+# --- make builds linux.html at any size; make size fails above the cap ----------
+# The inputs are the reference inputs the block above left in build/. The report is pack.js's `label: N` lines.
+total_of() { sed -n 's/^total: \([0-9][0-9]*\)$/\1/p' "$1"; }
+inside > "$T/make1" 2>&1 && ok "make exits 0 although linux.html is over the cap" || bad "make exits 0 although linux.html is over the cap"
+grep -qi 'not yet implemented' "$T/make1" && bad "make no longer says not yet implemented"
+[ -f linux.html ] && ok "make writes linux.html" || bad "make writes linux.html"
+[ -f linux.html ] && [ "$(total_of "$T/make1")" = "$(wc -c < linux.html | tr -d ' ')" ] && ok "make prints a total equal to the size of linux.html" || bad "make prints a total equal to the size of linux.html (printed '$(total_of "$T/make1")')"
+cp linux.html "$T/first.html" 2>/dev/null
+inside > /dev/null 2>&1
+cmp -s linux.html "$T/first.html" && ok "a second make gives the same bytes" || bad "a second make gives the same bytes"
+for t in all size; do
+  line="$(grep -E "^ *$t +[A-Za-z]" "$T/help")"
+  { [ -n "$line" ] && ! echo "$line" | grep -qi 'not yet implemented'; } && ok "help describes $t without 'not yet implemented'" || bad "help describes $t without 'not yet implemented' (got: $line)"
 done
+
+if inside size > "$T/size1" 2>&1; then bad "make size exits non-zero while linux.html is over the cap"
+else ok "make size exits non-zero while linux.html is over the cap"; fi
+grep -Eq '^cap margin: -[0-9]+$' "$T/size1" && ok "make size prints a negative cap margin for the reference image" || bad "make size prints a negative cap margin for the reference image"
+
+head -c 4096 /dev/zero > "$T/kernel4k"
+if inside size KERNEL="$T/kernel4k" > "$T/size2" 2>&1; then ok "make size KERNEL=<4,096-byte file> exits 0"
+else bad "make size KERNEL=<4,096-byte file> exits 0"; fi
+grep -q '^image: 4096$' "$T/size2" && grep -Eq '^cap margin: [0-9]+$' "$T/size2" && ok "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin" || bad "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin"
 
 # --- clean removes build outputs, and only those ------------------------------
 mkdir -p build && : > build/x && : > linux.html

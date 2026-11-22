@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { Cpu } from '../emulator/cpu.js';
 import { Bus, RAM_BASE } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
-import { V, MSTATUS, MIE, MEPC, MIP, arm, snapshot, expectTrap } from './trap-check.mjs';
+import { V, MSTATUS, MIE, MEPC, MCAUSE, MIP, arm, snapshot, expectTrap } from './trap-check.mjs';
 
 const PC = RAM_BASE + 0x400;
 const E = RAM_BASE + 0x1000; // end of the 4096-byte RAM
@@ -190,6 +190,28 @@ test('WFI is a no-op in M and U, even with an interrupt pending and masked: only
     assert.deepEqual(cpu.regs, before.regs, label + ' registers');
     assert.deepEqual(cpu.c, before.c, label + ' CSRs');
     assert.strictEqual(cpu.p, p, label + ' p');
+  }
+});
+
+test('WFI also sets cpu.w in M and U with no trap, and ECALL, EBREAK, MRET, a nop and the illegal 0x105000f3 leave it falsy', () => {
+  for (const p of [3, 0]) {
+    const { cpu } = setup(WFI, { p });
+    const before = snapshot(cpu);
+    cpu.step();
+    assert.ok(cpu.w, 'p ' + p + ' w ' + cpu.w);
+    assert.strictEqual(cpu.pc, PC + 4, 'p ' + p + ' pc');
+    assert.equal(cpu.c[MCAUSE], before.c[MCAUSE], 'p ' + p + ' mcause');
+  }
+  for (const [label, word, p] of [
+    ['ECALL in M', ECALL, 3],
+    ['EBREAK in U', EBREAK, 0],
+    ['MRET in M', MRET, 3],
+    ['addi x0,x0,0', 0x00000013, 3],
+    ['illegal 0x105000f3', 0x105000f3, 3],
+  ]) {
+    const { cpu } = setup(word, { p });
+    cpu.step();
+    assert.ok(!cpu.w, label + ' left w ' + cpu.w);
   }
 });
 

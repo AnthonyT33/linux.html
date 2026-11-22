@@ -46,6 +46,23 @@ Tools: xz 5.8.1 (`-9e`; the RISC-V filter is `--riscv`), gzip 1.13 (`-9`), and z
 - **Container overhead is small but present.** `xz` output includes the `.xz` container (tens of bytes); zpaq's archive adds a header and index (hundreds of bytes). Neither changes the picture; a real decoder would use raw streams.
 - **What a branch filter does.** RISC-V jumps and calls carry a relative offset, so identical calls to the same function look different at every call site. The filter rewrites those offsets as absolute targets, so repeated calls to one target become identical byte strings and compress better. Un-filtering is a cheap pass over the output.
 
+## Stage 1, first full build (#38, 2026-11-22)
+
+`make` packs the reference kernel (stand-in until Milestone 5): DTB then image, one `gzip -9n` member, base64, inside one classic `<script>`.
+
+| Part | Bytes |
+| --- | --- |
+| Image (reference, initramfs inside) | 3,476,752 |
+| DTB | 1,536 |
+| gzip of DTB + Image | 1,561,234 |
+| base64 of that, in the file | 2,081,646 |
+| code in the script (emulator 4,134 + terminal, loop, glue, unpacker 175) | 5,402 |
+| HTML outside the script | 200 |
+| **linux.html** | **2,087,248** |
+| over the 1,048,576 cap | 1,038,672 |
+
+Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's zlib fork and gave 1,587,997 B on the same payload (+26,763 B, +35.7 KB in the file). The earlier 1,560,139 B figure is `gzip -9` of the Image alone; the DTB adds about 1,095 B. The 1 B/char cell above (1,587,079) is a different measurement (stage-2 style) and must not be read as this gzip size. The gap to the cap is Milestone 7's job (xz with the RISC-V filter, byte-per-char).
+
 ## Change log
 
 | Date | Change | Bytes saved |

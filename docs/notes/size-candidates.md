@@ -46,3 +46,54 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - Reusing the catch's `e` for the hook's cause (-3 B mangled, +1 B gzip): changes `step()` beyond the hook call.
 - One loop with `f?.()` (about -25 B): a test per instruction on the hot path.
 - Known limit: a negative or fractional `n` hangs `run`; callers pass a non-negative integer or Infinity.
+
+## Declined in #36 (terminal)
+- Reversed comparisons (`x-8 ? ... : ...` for `x==8 ? ...`): 5 B smaller minified, 1 B larger gzipped, harder to read.
+- Trimming the scrollback once per `write` instead of per LF: 3 to 4 B, but it differs from the spec inside one write.
+- Let the document scroll instead of the `<pre>` (drop `height:100vh;overflow:auto`, use `scrollTo(0,1e9)`): about 28 B raw. Breaks the spec contract "own overflow:auto" and the P3 stub; revisit with the inspector layout in #39.
+- `<pre id=p>` named access instead of `document.body.firstChild`: about 22 B. Fragile once #38 inlines and mangles.
+- Known limit: line length is unbounded (a guest can grow one string with no LF or with thousands of TABs); cap it only if the inspector shows a real problem.
+
+## Declined in #37 (run loop)
+- `MessageChannel` instead of `setTimeout(0)` for yields: avoids the 4 ms nested-timer floor (about 17% of busy throughput) but costs about 40 B and a second code path; revisit only if G2 shows a visible slowdown.
+- `"UDRL".indexOf` arrow table: 1 B smaller minified, 15 B worse gzipped.
+- Making `s` a global and setting the handlers outside `boot` (-2 B): a keydown before `boot` would throw a ReferenceError.
+- Moving the 20 ms slice into the default (`t = now() + 20`): 0 B net.
+- Known limits: on non-Latin layouts Ctrl+V and Ctrl+C map to the wrong control codes (`e.key` is not ASCII; `e.code` would fix it for about 15 B); Ctrl+Space, Ctrl+/ and Ctrl+? go to the browser; a hidden tab pauses the guest (the browser throttles timers; guest time is step-driven, so nothing jumps on return).
+
+## Declined in #38 (packer)
+- `DecompressionStream('deflate-raw')` with the gzip header and trailer stripped: +7 B code, -24 B base64, net -17 B (Chrome 103, Firefox 113, Safari 16.4). Needs K2 relaxed first.
+- Raw ESC/DEL bytes instead of escapes (-18 B) and `Uint8Array.fromBase64` (-20 B): wait for #43's browser matrix and a Node that has it.
+- The emulator code inside the gzip payload, run with `Function` (about -2.2 KB in the file for about 30 B of glue): a Milestone 7 candidate.
+- zopfli instead of `gzip -9n` (3 to 8% smaller again, same decoder; about 60 to 125 KB): only if stage 2 slips.
+- terser `unsafe_arrows` (-4 B, turns `machine` into an arrow): better done in the source as `export const machine = (...) =>`.
+- Image first and `boot(t, t.slice(-1536))` (about -13 B): breaks K1's byte-identical image argument.
+- Known limits: a corrupt payload leaves a blank page and a console error; no loading text; browser floor is set by `Response.bytes()` (Chrome 132+, Firefox 128+, Safari 18+).
+
+## Declined in #39 (run controls)
+- A pause/step button or an on-page "paused" marker: about 40 to 80 B for the button (plus an inline handler), 25 to 35 B for a title marker. Revisit with #40's panel, which can show it for free.
+- Calling `preventDefault` on F8/F9: 0 B saved, and Firefox's F9 Reader View is still to check in #43.
+- Skipping the re-render on a step with no new output: a few bytes more code for a scroll-to-bottom nicety.
+
+## Declined in #40 (CPU panel)
+- ABI register names (about +10 to 15 B), CSR names (about +55 B), an M/U letter for the privilege mode (about +8 B): the legend in the README does the job.
+- Instructions per second and a step counter: need a running counter and a clock read per refresh.
+- A low-rate panel refresh while running: costs a timer and breaks "nothing runs while the guest runs"; revisit with the boot timeline (#42).
+- A mnemonic-only mini decoder (about 300 to 500 B) in place of `disasm.js` (1,317 B): loses operands and duplicates a decoder that is golden-tested.
+- The fetch-fault guard (about 20 B) stays; it was the first thing to cut if the budget had been tight.
+
+## Declined in #41 (memory view)
+- pc and sp lines in the map (about +25 to 50 B): the CPU panel shows both and Home and End jump to them.
+- Showing the initramfs: needs a symbol table or a scan of the image.
+- Typing hex digits to navigate instead of `prompt()`: a key state machine, more bytes than the one-line prompt.
+- A PgUp and PgDn only window (no F2): about 35 B cheaper, but then the view cannot reach "any address" (design.md).
+- `preventDefault` instead of the false return on the window keys: +18 B.
+- 32-bit word rows or a different window size: no clear gain over 16 bytes per row with ASCII.
+
+## Declined in #42 (boot timeline)
+- CPU-event markers (a hook on the first instruction, the first trap, the first userland pc): more bytes and touches the emulator; text markers already pass through the page.
+- Wall-clock times next to counts: a clock read per stage and a format; counts are exact and repeatable.
+- First-instruction and rootfs-mounted stages: no reliable text marker; first instruction is always count 0.
+- Unordered search: would let the userland stages work without boot messages, but `# ` could then be recorded before `login:` and the search also never ends when a stage is missing (the ordered form does not end either).
+- Dropping the "now" line: -19 B, first on the cut-first list if the budget ever gets tight.
+- Recording at F9: spec leaves it unspecified; costs bytes in a second arm.

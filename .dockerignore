@@ -2,3 +2,5 @@
 # future build outputs out of the image and out of the build cache key.
 *
 !tools/buildroot-toolchain.defconfig
+!tools/terser/package.json
+!tools/terser/package-lock.json

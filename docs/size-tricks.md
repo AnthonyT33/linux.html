@@ -144,6 +144,61 @@ Tried and rejected: template literal with newline separators (+20 B, terser esca
 - The hook is an unset property called with `?.`, so no constructor change; it reads the cause back from the CSR array, so no extra local.
 - `f` gets no arguments; the consumer holds the cpu (-4 B against `f(cpu)`).
 
+### The terminal in 298 B: one `forEach`, one ternary chain (#36)
+`web/term.js` is 298 B minified (234 gzipped); `web/template.html` is 289 B raw. The model is one function whose state is spare default parameters (`lines, row, col, esc`), so callers must call `term()` with no arguments.
+- CR, BS and TAB are one subtraction: `col -= byte==13 ? col : byte==8 ? col>0 : byte==9 && col%8-8`. Any other control byte subtracts `false` (0), so "ignore other C0" costs nothing. Beat `(c|7)+1` and `c+8&-8`.
+- `++col` inside the right-hand `slice` does the col+1 step and skips the replaced character in one go.
+- Escape state in one variable: 0 text, 2 just after ESC (then `esc = byte==91`), `true` inside a CSI; a CSI ends at the first byte `> 63`. Saved 3 B over `esc = byte==91 && 2`.
+- `J` is `lines.splice(row, 1e9, lines[row].slice(0, col))`: cut the line and drop everything below in one call.
+- Scrollback: `lines[++row] ??= ''` then `1e3 in lines && lines.shift(row--)`; `shift` ignores its argument, which saves 3 B.
+- `bytes.forEach` instead of `for...of`: about 6 B, at the cost of accepting only arrays and typed arrays.
+- Page: `color-scheme:dark` for a dark canvas and light text is 9 B shorter than `background` plus `color`; `join` as a tagged template; `scrollTop = 1e9` relies on the browser clamping to the end; no explanatory comments in the page (they go in `web/README.md`: the page measure is raw bytes).
+Costs: the ternary chain is dense (every trick has a comment); unspecified bytes (0x7F to 0xFF, parameters on H and J) behave however the cheapest code does.
+
+### The run loop in 572 B: spare parameters and chained comparisons (#37)
+`web/loop.js` is 572 B minified (421 gzipped); the template grew from 289 to 484 B raw; the emulator additions are +21 B (WFI flag +5, CLINT `r` +8, `timer` in `machine()` +8).
+- State lives in spare parameters of `loop` (`s`, `id`, the cpu and timer aliases, `go`), so callers must pass exactly the documented arguments. `send` keeps its loop variable as a spare parameter too, so the template can write `s(k, e.preventDefault())` (-2 B).
+- The batch test is one chained comparison: `now() - t < 20 > (m.stopped | c.w)`. `stopped | w` is 0 or at least 1 and only `true > 0` holds, so it replaces `!m.stopped && !c.w && ...` (-2 B). It relies on `stopped` and `w` being numbers.
+- `/v/i.test(k)` unanchored (-2 B): no mapped key name contains a v. The flags are combined with bitwise `|` and `&` (-2 B).
+- WFI sets `cpu.w` and the loop reads it once per 1024-step sub-batch; the idle sleep is the CLINT's own `mtimecmp - mtime` (`timer.r`), computed inside the existing MTIP test, so it costs 8 B and the hot loop is unchanged.
+- The Ctrl guard is one ternary: `e.ctrlKey > e.altKey ? k > "?" && char : k` (+8 B), and AltGr still types.
+Costs: spare parameters and numeric-typed flags are load-bearing, and the page-global `k` in the template (+1 B to make it local) can clash with inlined code in #38.
+
+### Run controls in 73 B (#39)
+Two keys in the existing handler, nothing else.
+- `m.h^=1` as a toggle (undefined^1 is 1), then `||s('')` to resume only when the result is 0.
+- `o.splice(m.run(m.h=1))`: pause, run one step and flush in one expression, relying on `run()` returning undefined and `splice(undefined)` emptying the array.
+- Measured and equal (1,541): the F-key branch after the key path, an extra `c=e.key` local, reading `e.key` twice. A `c<'F8'|c>'F9'` chain was 1,546.
+- The zoom fix `!k||s(...)` costs 1 B; making `key()` return 0 also costs 1 B and would block AltGr characters below "@" on some layouts if folded into its first test.
+
+### The CPU panel in 225 B (#40)
+- One callback does the layout: `h=(v,i)=>(i%8?' ':'\n')+hex(v).slice(2)` is passed straight to `map`; the index is undefined when called as `h(pc)`, which yields the leading newline for line 1 too (-19 B against a helper plus a wrapping map).
+- `a=c.pc` as a spare parameter (-5 B); the fault guard is a range test `a>>>26^32` (shorter than try/catch); CSR numbers as offsets from 768.
+- `show(o,...)` instead of `show([],...)` on F8 (-1 B), valid because `o` is empty there.
+- Measured and not smaller: `' \n'[+!(i%8)]`, a literal `[768,...]` list, subarray or string CSR tables, folding priv into the map.
+
+### The memory view in 473 B (#41)
+- One concatenation, one join: `P()` returns an array and the map and view are `.concat`ed before a single `.join` (separate joins +6 B).
+- The key arm is an object lookup built only while held: `m.h&&c in(n={...})` (`in` binds tighter than `&&`). F2 is `n` itself, still undefined while the table is built, so `??` falls through to `parseInt(prompt(),16)||B`.
+- `i` (the image) is reused to hold a1 once `machine()` is done with it; the base is `B=2**31`.
+- `r+j^1<<31` as the RAM index: ToInt32 does the wrap, so out-of-RAM is just undefined (no bounds check).
+- The ASCII filter `.replace(/[^ -~]/g,'.')` beats a range test inside the map (+1 to +3 B).
+- Measured and not smaller: a ternary chain for the keys, a merged F9 and nav arm (+6), a named 16-entry array (+4), a cached `c=m.cpu` (costs 8, saves 8), `+('0x'+prompt())` (-8 B but rejects a 0x answer, which the spec requires).
+
+### The boot timeline in 165 B (#42)
+- Counts sit on the machine object (`m[0..3]`) instead of an array (-5 B); the loop callback is `t=>{for(show(t);C<4&&p.textContent.match(k[C]);)h[C++]=h.steps}` style: one `for` both searches and advances, and after the last stage the test is one comparison.
+- String markers passed to `match` become RegExps for free (-3 B against `includes`); safe only while no marker has a regex special character.
+- Measured and not smaller: `K[j]&&` (+1), a `.split` marker list (+1), `${k}` in the template (+2), the now line folded into the map (+4), `every`/`some` (+4/+6).
+
+### The packer: where the bytes went (#38)
+`tools/pack.js` builds one payload (DTB then image), compresses it once and inlines the emulator. The page costs: unpacker 175 B, template 486 B raw, emulator 4,134 B minified, whole script 5,402 B.
+- Layout header: none. The DTB length is a literal in the unpacker (4 digits with the DTB first; 7 with the image first), and `machine()` already places both parts.
+- Unpacker: `new Response(u8).body.pipeThrough(new DecompressionStream('gzip'))`, `Response.bytes()`, `slice`, unpadded base64 (`atob` accepts it). Floor: Chrome 132+, Firefox 128+, Safari 18+.
+- Compressor choice is the biggest single lever so far: GNU `gzip -9n` beats Node zlib level 9 by 1.7% on the reference payload (-35.7 KB in the file).
+- terser: `-c passes=3` saves 18 B over one pass (4 or 6 passes: nothing more); `ascii_only` costs 18 B (ESC and DEL escaped so every byte is printable ASCII); top-level mangling is safe because nothing outside the script names its variables.
+- Measured and rejected: `--ecma 2020`, `unsafe`, `unsafe_math`, `pure_getters`, `passes=5`, `wrap_func_args=false` (0 B each); `unsafe_methods` (+20 B).
+Costs: the build needs terser and GNU gzip in the image; the packer fails loudly on any import form other than `import { a, b } from './x.js';`.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.

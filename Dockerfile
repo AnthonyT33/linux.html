@@ -128,3 +128,16 @@ RUN case "$TARGETARCH" in \
  && rm "node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" \
  && apt-get purge -y curl && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
+
+# --- terser ----------------------------------------------------------------
+# The minifier tools/pack.js runs to build linux.html. It is an npm package, so
+# it is pinned twice: package.json names one exact version, and the committed
+# package-lock.json fixes the version and integrity hash of every dependency
+# too. `npm ci` installs exactly the lockfile and fails if a download does not
+# match its hash, so the registry cannot change the shipped bytes under us.
+# It installs into /opt/terser, outside /work: the repo is mounted over /work
+# at run time, which would hide anything installed there. Last layer, so a
+# version bump rebuilds only this.
+COPY tools/terser/package.json tools/terser/package-lock.json /opt/terser/
+RUN cd /opt/terser && npm ci --ignore-scripts && npm cache clean --force
+ENV PATH="/opt/terser/node_modules/.bin:${PATH}"

@@ -14,10 +14,15 @@
 // between words, exact up to 2**53 ticks. The Bus's mask turns it into
 // words: the low word is t itself and the high word t / 2**32.
 //
+// dev.r is the ticks left until mtimecmp (mtimecmp - mtime, negative once
+// past), set with mip, so after every tick and store. A host that sees the
+// guest idle (WFI) may tick(r) to skip straight to the deadline. It is NaN
+// while mtimecmp is unset and undefined before the first tick or store.
+//
 // mip. After every tick and every guest store in the window, the device
 // writes cpu.c[0x344] (mip): bit 3 is msip bit 0 and bit 7 (MTIP) is
 // mtime >= mtimecmp, the priv spec's rule, with the two words read as
-// hi * 2**32 + lo, both unsigned. A load never recomputes. Recomputing after
+// hi * 2**32 + lo, both unsigned; the code tests it as r <= 0. A load never recomputes. Recomputing after
 // each 32-bit store makes either word order of a mtimecmp update correct;
 // the value between the two stores is compared as it stands. The device owns
 // mip and writes all of it, which is safe while no other interrupt source
@@ -53,5 +58,7 @@ export const clint = (cpu, r = {}, t = 0, d = {
   load: o => o & 4 ? t / 2 ** 32 : t,
   // Braces: SC.W keeps the result of a Bus store, so store() returns nothing.
   store(o, s, v) { d.tick(0, r[o % 3] = v) },
-  tick: n => cpu.c[0x344] = ((t += n) >= r[2] * 2 ** 32 + r[1]) << 7 | r[0] << 3 & 8,
+  // d.r is mtimecmp - mtime, so MTIP (mtime >= mtimecmp) is r <= 0, which
+  // NaN never is.
+  tick: n => cpu.c[0x344] = (0 >= (d.r = r[2] * 2 ** 32 + r[1] - (t += n))) << 7 | r[0] << 3 & 8,
 }) => d;
