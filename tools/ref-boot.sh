@@ -8,7 +8,7 @@
 # next run downloads it again. We do not modify mini-rv32ima; we build it as
 # its own Makefile does (gcc -O2) and run the image with `-f`.
 # Overrides, used by tests/ref-pins-test.sh: REF_DIR, REF_SUMS, REF_FETCH_ONLY.
-# REF_NO_BOOT (used by tools/node-boot.sh) stops after the unzip: no gcc, no boot.
+# REF_NO_BOOT (set by tools/ref-image.sh and its tests) stops after the unzip: no gcc, no boot.
 set -eu
 cd "$(dirname "$0")/.."
 . tools/ref/PINS

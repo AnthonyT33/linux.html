@@ -36,7 +36,7 @@ done
 mkdir "$T/nogcc"
 printf '#!/bin/sh\nexit 1\n' > "$T/nogcc/gcc"
 chmod +x "$T/nogcc/gcc"
-rm -rf build/ref/Image build/ref/mini-rv32ima build/dts
+rm -rf build/ref/mini-rv32ima build/dts; mkdir -p build/ref; echo stale > build/ref/Image  # a stale Image must be re-derived from the verified zip
 cp docs/notes/ref-machine.dts "$T/ref-machine.dts"
 if (PATH="$T/nogcc:$PATH"; inside test) > "$T/test" 2>&1 && grep -q 'fail 0' "$T/test" && ! grep -q 'tests 0' "$T/test"; then ok "make test passes with real tests and no gcc"
 else bad "make test passes with real tests and no gcc"; fi
