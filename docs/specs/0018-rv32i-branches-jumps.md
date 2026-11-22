@@ -1,7 +1,7 @@
 # 0018 RV32I branches and jumps: JAL, JALR, BEQ, BNE, BLT, BGE, BLTU, BGEU (#18)
 
 ## Summary
-This slice adds RV32I control flow, which completes the base integer set: JAL (0x6F, J-type), JALR (0x67, I-type) and the six conditional branches in BRANCH (0x63, B-type). `rv32i(cpu)` in `emulator/rv32i.js` registers them next to the six opcodes from #16 and #17. A taken jump or branch moves `pc` to its target, wrapped modulo 2^32. A branch that is not taken goes to `pc + 4`. JAL and JALR write the link `pc + 4` (wrapped) to `rd`. JALR computes `regs[rs1] + imm` from the old `rs1`, clears bit 0, and only then writes the link, so `rd == rs1` works. **Pc design (decided): `cpu.js` does not change.** A handler that takes a jump sets `cpu.pc = target - 4`, and the `pc + 4 >>> 0` that `step()` already runs finishes the move and keeps `pc` an unsigned Number. All 14 tests in `tests/cpu.test.mjs` are unaffected. Reserved encodings (BRANCH `funct3` 2 and 3, JALR `funct3` other than 0) throw `IllegalInstructionError` before any state changes. Tests go in a new `tests/rv32i-control.test.mjs` and run every case through `cpu.step()` with a real `Bus`.
+This slice adds RV32I control flow, which completes the base integer set: JAL (0x6F, J-type), JALR (0x67, I-type) and the six conditional branches in BRANCH (0x63, B-type). `rv32i(cpu)` in `emulator/rv32i.js` registers them next to the six opcodes from #16 and #17. A taken jump or branch moves `pc` to its target, wrapped modulo 2^32. A branch that is not taken goes to `pc + 4`. JAL and JALR write the link `pc + 4` (wrapped) to `rd`. JALR computes `regs[rs1] + imm` from the old `rs1`, clears bit 0, and only then writes the link, so `rd == rs1` works. **Pc design (decided): `cpu.js` does not change.** A handler that takes a jump sets `cpu.pc = target - 4`, and the `pc + 4 >>> 0` that `step()` already runs finishes the move and keeps `pc` an unsigned Number. All 14 tests in `tests/cpu.test.mjs` are unaffected. Reserved encodings (BRANCH `funct3` 2 and 3, JALR `funct3` other than 0) throw `IllegalInstructionError` before any state changes. Tests go in a new `tests/rv32i-jump.test.mjs` and run every case through `cpu.step()` with a real `Bus`.
 Over the 25 KB target (about 27 KB): three opcodes and two scrambled immediates need per-bit mutant attribution.
 
 ## Assumptions & Open Questions
@@ -20,7 +20,7 @@ Defaults applied; the owner may object to any.
 8. **mini-rv32ima parity on reserved `funct3`.** Not checked (as in 0016 and 0017). Compilers never emit these words.
 
 ## Data Model Delta
-Artifacts added: `tests/rv32i-control.test.mjs`. Changed: `emulator/rv32i.js` (three opcodes and a header comment), `emulator/README.md` and `tests/README.md` (one line each), and optionally the comment in `cpu.js` `step()` (Open Question 1). No code in `cpu.js` or `memory.js` changes, and neither does the Makefile or any existing test. The new tests get their own file because the existing rv32i test files are each well past half of the 500-line guideline. `rv32i.js` (115 lines) stays far below 500. PROJECT.md has no pin registry or baselined units, so there is nothing to mark.
+Artifacts added: `tests/rv32i-jump.test.mjs`. Changed: `emulator/rv32i.js` (three opcodes and a header comment), `emulator/README.md` and `tests/README.md` (one line each), and optionally the comment in `cpu.js` `step()` (Open Question 1). No code in `cpu.js` or `memory.js` changes, and neither does the Makefile or any existing test. The new tests get their own file because the existing rv32i test files are each well past half of the 500-line guideline. `rv32i.js` (115 lines) stays far below 500. PROJECT.md has no pin registry or baselined units, so there is nothing to mark.
 
 ### `emulator/rv32i.js` export (unchanged signature)
 - `rv32i(cpu)` registers the nine opcodes in Open Question 6. Returns `undefined` (not asserted).
@@ -53,7 +53,7 @@ Artifacts added: `tests/rv32i-control.test.mjs`. Changed: `emulator/rv32i.js` (t
 - **Ordering:** for JALR, compute the target from the old `rs1` before writing `rd`. That is the one ordering rule (AC-J4).
 
 ## Acceptance Criteria (GIVEN/WHEN/THEN)
-**Harness (tests only, `tests/rv32i-control.test.mjs`).**
+**Harness (tests only, `tests/rv32i-jump.test.mjs`).**
 - **Setup.** As in 0017: `new Bus(4096)`, `new Cpu(bus)` and `rv32i(cpu)`. `PC = RAM_BASE + 0x400` and the word (or program) goes into `bus.ram` at offset 0x400 directly. x1..x31 are preset to `0x1000 + n` unless the row names them. Unless stated, rs1 = x2, rs2 = x3 and rd = x1. `E = RAM_BASE + 0x1000`.
 - **Step check.** After `step()`: `cpu.pc === want` (strict, so unsigned), the named registers hold `(v | 0)`, every other register keeps its preset and `regs[0] === 0`. "Taken" means `want = PC + off`; "not taken" means `want = PC + 4`. Targets need not be mapped, because the handler never fetches them.
 - **Error check.** The error has the named type and fields. Afterwards every register and `cpu.pc` are unchanged.
@@ -102,7 +102,7 @@ Artifacts added: `tests/rv32i-control.test.mjs`. Changed: `emulator/rv32i.js` (t
 
 **Docs and suite**
 - **AC-D1 (reviewer-checked, 0 tests).** The header comments of `rv32i.js` and the new test file cover the B and J layouts and why their bits are shuffled (the sign is always bit 31, and most bits sit where S and I keep theirs, so the hardware's immediate selection stays small). They also cover pc-relative targets, call and return (`jal ra` / `jalr x0,0(ra)`, `j` = `jal x0`), why JALR clears bit 0, the misaligned-target default with its Milestone 3 and 7 revisits, and the `target - 4` convention. This is the issue's learning goal.
-- **AC-D2 (reviewer-checked, 0 tests).** The `emulator/README.md` line for `rv32i.js` names branches and jumps. `tests/README.md` names `rv32i-control.test.mjs` in one line.
+- **AC-D2 (reviewer-checked, 0 tests).** The `emulator/README.md` line for `rv32i.js` names branches and jumps. `tests/README.md` names `rv32i-jump.test.mjs` in one line.
 - **AC-S1 (0 new tests).** `make test` in the container passes with `fail 0`. `tests/cpu.test.mjs` (14 tests), the 0016 and 0017 suites and `memory.test.mjs` pass unmodified.
 
 **Must-redden mutants**
