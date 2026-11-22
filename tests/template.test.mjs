@@ -235,20 +235,27 @@ function fakeCpu({ pc = 0x80000000, p = 3, words = {}, regs = [], csrs = {}, ram
 
 // No own `h`, as the real machine. run(1) calls onStep(out, how many single steps so far), which a test uses to print;
 // every other run calls onBatch(out, how many such runs so far). Both also get the cpu, so a test can write RAM or a1.
+// steps counts as the real machine does: every run(n) adds n before onStep or onBatch is called, so after batch k of the
+// default 1024-step runs it is 1024 * k, and one F9 adds 1.
 function fakeMachine(onStep = () => {}, { onBatch = () => {}, ...cpuInit } = {}) {
   const runs = [];
   return (i, d, out) => {
     const cpu = fakeCpu(cpuInit);
-    return {
-      rx: [], stopped: 0, cpu, timer: { r: undefined, tick() {} }, runs,
+    const m = {
+      rx: [], stopped: 0, cpu, timer: { r: undefined, tick() {} }, runs, steps: 0,
       run(n) {
         runs.push(n);
+        m.steps += n;
         if (n === 1) onStep(out, runs.filter((r) => r === 1).length, cpu);
         else onBatch(out, runs.filter((r) => r !== 1).length, cpu);
       },
     };
+    return m;
   };
 }
+
+// Prints text through the machine's out(), one char code per call, as the UART does.
+const say = (out, text) => { for (const ch of text) out(ch.charCodeAt()); };
 
 // Panel text: "\n" then the current-instruction line, then 41 values in rows of eight (x0..x31, the eight trap CSRs, priv).
 // Written out as literals; each instruction line is checked against disasm when the file loads.
@@ -292,7 +299,13 @@ const zeroRow = (a) => `\n${h8(a)}${' 00'.repeat(16)} ${'.'.repeat(16)}`;
 const outRow = (a) => `\n${h8(a)}${' ??'.repeat(16)} ${'.'.repeat(16)}`;
 const rowOf = (a, bytes, ascii) => `\n${h8(a)} ${bytes} ${ascii}`;
 const view = (base, row = zeroRow, row0 = row(base)) => row0 + Array.from({ length: 15 }, (_, k) => row(base + 16 * (k + 1))).join('');
-const viewOf = (pre) => '\n' + pre.textContent.trimEnd().split('\n').slice(-16).join('\n');
+// The boot timeline (issue #42) is the 5 lines after the view: four stages, each `<instruction count> <marker>` or `- <marker>`
+// while not reached, then `<m.steps> now`. TL0 is the form with no stage reached. Whole texts are compared with trimEnd(); the
+// fourth line ends in a space but is not the last line, so it is compared exactly.
+const TL0 = (now) => `\n- Linux version\n- init process\n- login:\n- # \n${now} now`;
+const lastLines = (pre, from, to) => '\n' + pre.textContent.trimEnd().split('\n').slice(from, to).join('\n');
+const viewOf = (pre) => lastLines(pre, -21, -5);
+const tlOf = (pre) => lastLines(pre, -5);
 
 // A handler that returns exactly false cancels the event, so a key press fails if it does.
 const press = (keydown, name) => {
@@ -322,13 +335,13 @@ test('R1 F8 pauses the loop, and the next F8 resumes it with a batch run at once
   assert.ok(m.h, 'paused: m.h is truthy');
   assert.deepStrictEqual(m.runs, [1024]);
   assert.deepStrictEqual(m.rx, []);
-  assert.equal(pre.textContent.trimEnd(), D + S);
+  assert.equal(pre.textContent.trimEnd(), D + S + TL0(m.steps));
 
   const timersBefore = timers.length;
   firePending();
   assert.deepStrictEqual(m.runs, [1024], 'the held batch ran nothing');
   assert.equal(timers.length, timersBefore, 'the held batch scheduled nothing');
-  assert.equal(pre.textContent.trimEnd(), D + S);
+  assert.equal(pre.textContent.trimEnd(), D + S + TL0(m.steps));
 
   keydown(f8());
   assert.ok(!m.h, 'resumed: m.h is falsy');
@@ -349,13 +362,13 @@ test('R2 F9 while paused runs exactly one step, shows its output before returnin
 
   keydown(f9());
   assert.deepStrictEqual(m.runs, [1024, 1], 'one run(1)');
-  assert.equal(pre.textContent.trimEnd(), 'x' + D + S);
+  assert.equal(pre.textContent.trimEnd(), 'x' + D + S + TL0(m.steps));
   assert.ok(m.h, 'still held');
   assert.equal(timers.length, timersBefore, 'no setTimeout');
 
   keydown(f9());
   assert.deepStrictEqual(m.runs, [1024, 1, 1]);
-  assert.equal(pre.textContent.trimEnd(), 'x' + D + S);
+  assert.equal(pre.textContent.trimEnd(), 'x' + D + S + TL0(m.steps));
   assert.ok(m.h, 'still held');
   assert.equal(timers.length, timersBefore, 'no setTimeout');
   assert.equal(pending().length, 0, 'nothing is pending');
@@ -441,7 +454,7 @@ test('C2 with the real machine one F9 is one instruction, its output and the sta
   press(keydown, 'F8');
   firePending();
   assert.equal(M.steps, 1024);
-  assert.equal(pre.textContent.trimEnd(), 'x'.repeat(511) + PANEL_A);
+  assert.equal(pre.textContent.trimEnd(), 'x'.repeat(511) + PANEL_A + TL0(1024));
 
   const seen = [], texts = [];
   for (let i = 0; i < 4; i++) {
@@ -456,10 +469,10 @@ test('C2 with the real machine one F9 is one instruction, its output and the sta
     [1028, 513, 0x80000008],
   ]);
   assert.deepStrictEqual(texts, [
-    'x'.repeat(512) + PANEL_B,
-    'x'.repeat(512) + PANEL_A,
-    'x'.repeat(513) + PANEL_B,
-    'x'.repeat(513) + PANEL_A,
+    'x'.repeat(512) + PANEL_B + TL0(1025),
+    'x'.repeat(512) + PANEL_A + TL0(1026),
+    'x'.repeat(513) + PANEL_B + TL0(1027),
+    'x'.repeat(513) + PANEL_A + TL0(1028),
   ]);
 
   press(keydown, 'F8');
@@ -483,7 +496,7 @@ test('C1 F8 pause shows the current instruction, x0 to x31, the eight trap CSRs 
     'ffffffe8 ffffffe7 ffffffe6 ffffffe5 ffffffe4 ffffffe3 ffffffe2 ffffffe1',
     '00000001 00000002 00000003 00000004 00000005 00000006 00000007 00000008',
     '00000000',
-  ].join('\n') + mapOf('80000000 80000003', 'fffffff5 fffffff9') + view(0x80000000));
+  ].join('\n') + mapOf('80000000 80000003', 'fffffff5 fffffff9') + view(0x80000000) + TL0(m.steps));
   assert.ok(pre.scrollTop >= pre.scrollHeight, `scrollTop ${pre.scrollTop} < scrollHeight ${pre.scrollHeight}`);
   assert.ok(m.cpu.bus.calls.every(([a, n]) => a === 0x80000010 && n === 4), 'the word is read with go(pc, 4): ' + JSON.stringify(m.cpu.bus.calls));
   assert.ok(disasmArgs.length >= 1 && disasmArgs.every((n) => n === 2), 'disasm is called with exactly (word, pc): ' + disasmArgs);
@@ -494,7 +507,7 @@ test('C3 F8 resume removes the panel even when the resume batch prints nothing, 
   const keydown = handler('keydown');
   press(keydown, 'F8');
   firePending();
-  assert.equal(pre.textContent.trimEnd(), D + S);
+  assert.equal(pre.textContent.trimEnd(), D + S + TL0(m.steps));
 
   press(keydown, 'F8');
   assert.equal(pre.textContent, '');
@@ -529,11 +542,11 @@ test('C5 a pc that no bus region maps shows ???????? for the instruction and doe
   const keydown = handler('keydown');
   assert.doesNotThrow(() => press(keydown, 'F8'));
   firePending();
-  assert.equal(pre.textContent.trimEnd(), FAULT_D + S);
+  assert.equal(pre.textContent.trimEnd(), FAULT_D + S + TL0(m.steps));
 
   assert.doesNotThrow(() => press(keydown, 'F9'));
   assert.equal(m.runs.at(-1), 1);
-  assert.equal(pre.textContent.trimEnd(), 'x' + FAULT_D + S);
+  assert.equal(pre.textContent.trimEnd(), 'x' + FAULT_D + S + TL0(m.steps));
 });
 
 for (const pc of [0x7ffffffc, 0x84000000, 0x90000000, 0xfffffffc]) {
@@ -543,10 +556,10 @@ for (const pc of [0x7ffffffc, 0x84000000, 0x90000000, 0xfffffffc]) {
     const fault = `\n${hex(pc).slice(2)} ????????\n${ZERO_TAIL}`;
     assert.doesNotThrow(() => press(keydown, 'F8'));
     firePending();
-    assert.equal(pre.textContent.trimEnd(), fault + S);
+    assert.equal(pre.textContent.trimEnd(), fault + S + TL0(m.steps));
 
     assert.doesNotThrow(() => press(keydown, 'F9'));
-    assert.equal(pre.textContent.trimEnd(), 'x' + fault + S);
+    assert.equal(pre.textContent.trimEnd(), 'x' + fault + S + TL0(m.steps));
     assert.deepStrictEqual(m.cpu.bus.calls, [], 'the bus was read for a pc outside RAM');
   });
 }
@@ -554,7 +567,7 @@ for (const pc of [0x7ffffffc, 0x84000000, 0x90000000, 0xfffffffc]) {
 test('C5c the last full word of RAM, pc 0x83fffffc, is read and shown decoded, not as ????????', async () => {
   const { m, pre, handler } = await controlPage(fakeMachine(undefined, { pc: 0x83fffffc }));
   press(handler('keydown'), 'F8');
-  assert.equal(pre.textContent.trimEnd(), '\n' + instrLine('83fffffc 00000013 addi zero,zero,0') + '\n' + ZERO_TAIL + S);
+  assert.equal(pre.textContent.trimEnd(), '\n' + instrLine('83fffffc 00000013 addi zero,zero,0') + '\n' + ZERO_TAIL + S + TL0(m.steps));
   assert.deepStrictEqual(m.cpu.bus.calls, [[0x83fffffc, 4]]);
 });
 
@@ -593,7 +606,7 @@ test('M1 F8 shows the RAM map, then 16 rows of the 256 bytes at 0x80000000 as ad
   m.cpu.bus.ram.set(Uint8Array.from({ length: 256 }, (_, j) => j));
   press(handler('keydown'), 'F8');
   assert.equal(pre.textContent.trimEnd(),
-    P_M1 + mapOf('80000000 80000123', '83fff000 83fff100') + M1_ROWS.map(([bytes, ascii], k) => rowOf(0x80000000 + 16 * k, bytes, ascii)).join(''));
+    P_M1 + mapOf('80000000 80000123', '83fff000 83fff100') + M1_ROWS.map(([bytes, ascii], k) => rowOf(0x80000000 + 16 * k, bytes, ascii)).join('') + TL0(m.steps));
   assert.ok(pre.scrollTop >= pre.scrollHeight, `scrollTop ${pre.scrollTop} < scrollHeight ${pre.scrollHeight}`);
   assert.ok(m.cpu.bus.calls.length >= 1 && m.cpu.bus.calls.every(([a, n]) => a === 0x80000040 && n === 4), 'only the word at pc is read through go: ' + JSON.stringify(m.cpu.bus.calls));
   assert.ok(disasmArgs.length >= 1 && disasmArgs.every((n) => n === 2), 'disasm is called with exactly (word, pc): ' + disasmArgs);
@@ -611,7 +624,7 @@ test('M2 PageDown and PageUp move the window by 256 bytes while held, the base s
     const runs = [...m.runs], timerCount = timers.length;
     pre.scrollTop = 0;
     nav(keydown, name);
-    assert.equal(pre.textContent.trimEnd(), text, name);
+    assert.equal(pre.textContent.trimEnd(), text + TL0(m.steps), name);
     assert.deepStrictEqual(m.runs, runs, `${name} ran something`);
     assert.equal(timers.length, timerCount, `${name} scheduled a timer`);
     assert.deepStrictEqual(m.rx, [], `${name} reached the guest`);
@@ -620,14 +633,14 @@ test('M2 PageDown and PageUp move the window by 256 bytes while held, the base s
 
   press(keydown, 'F8');
   firePending();
-  assert.equal(pre.textContent.trimEnd(), at0);
+  assert.equal(pre.textContent.trimEnd(), at0 + TL0(m.steps));
   quiet('PageDown', at100);
 
   press(keydown, 'F8');
   assert.equal(pre.textContent, 'q', 'resume shows the terminal text only');
   firePending();
   press(keydown, 'F8');
-  assert.equal(pre.textContent.trimEnd(), at100, 'the base is kept over the resume');
+  assert.equal(pre.textContent.trimEnd(), at100 + TL0(m.steps), 'the base is kept over the resume');
 
   quiet('PageUp', at0);
   quiet('PageUp', below);
@@ -651,9 +664,9 @@ test('M3 Home moves the window to pc and End to sp (as an unsigned address, not 
 
   press(keydown, 'F8');
   nav(keydown, 'Home');
-  assert.equal(pre.textContent.trimEnd(), P + mapText + view(0x80000010, zeroRow, rowOf(0x80000010, '63 14 05 00' + ' 00'.repeat(12), 'c' + '.'.repeat(15))));
+  assert.equal(pre.textContent.trimEnd(), P + mapText + view(0x80000010, zeroRow, rowOf(0x80000010, '63 14 05 00' + ' 00'.repeat(12), 'c' + '.'.repeat(15))) + TL0(m.steps));
   nav(keydown, 'End');
-  assert.equal(pre.textContent.trimEnd(), P + mapText + view(0x80ffe000, zeroRow, rowOf(0x80ffe000, 'de ad be ef' + ' 00'.repeat(12), '.'.repeat(16))));
+  assert.equal(pre.textContent.trimEnd(), P + mapText + view(0x80ffe000, zeroRow, rowOf(0x80ffe000, 'de ad be ef' + ' 00'.repeat(12), '.'.repeat(16))) + TL0(m.steps));
   assert.deepStrictEqual(m.runs, [1024], 'no step or batch ran');
   assert.deepStrictEqual(m.rx, []);
 });
@@ -663,7 +676,7 @@ test('M4 F2 asks once for a hex address and jumps there, shows ?? past the end o
   ram.set([0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48], 0x3fffff8);
   const { m, pre, asked, handler } = await controlPage(fakeMachine(undefined, { ram }), undefined, undefined, ['83fffff8', null, 'zz', '0x10000000']);
   const keydown = handler('keydown');
-  const withView = (v) => D + MAP_DEFAULT + v;
+  const withView = (v) => D + MAP_DEFAULT + v + TL0(m.steps);
   const edge = withView(view(0x83fffff8, outRow, rowOf(0x83fffff8, '41 42 43 44 45 46 47 48' + ' ??'.repeat(8), 'ABCDEFGH........')));
 
   press(keydown, 'F8');
@@ -710,7 +723,7 @@ test('M6 while the machine runs the five window keys are not cancelled, ask for 
   }
   assert.deepStrictEqual([m.cpu.bus.calls.length, disasmArgs.length], [0, 0], 'no panel work while running');
   press(keydown, 'F8');
-  assert.equal(pre.textContent.trimEnd(), D + S, 'the base is still 0x80000000');
+  assert.equal(pre.textContent.trimEnd(), D + S + TL0(m.steps), 'the base is still 0x80000000');
 });
 
 test('M7 F9 re-reads memory after its step and keeps the base the window was moved to', async () => {
@@ -728,13 +741,13 @@ test('M8 the map regions and the end of RAM come from the bus, not from constant
   const ram = new Uint8Array(0x10000);
   ram.set([0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48], 0xfff8);
   const regions = [[0x80000000, 0x80010000], [0x20000000, 0x20000100], [0x21000000, 0x21010000], [0x21100000, 0x21101000]];
-  const { pre, handler } = await controlPage(fakeMachine(undefined, { ram, regions }), undefined, undefined, ['8000fff8']);
+  const { m, pre, handler } = await controlPage(fakeMachine(undefined, { ram, regions }), undefined, undefined, ['8000fff8']);
   const keydown = handler('keydown');
   press(keydown, 'F8');
   nav(keydown, 'F2');
   assert.equal(pre.textContent.trimEnd(), D
     + '\n80000000 80010000 ram\n20000000 20000100 uart\n21000000 21010000 clint\n21100000 21101000 syscon\n80000000 80000003 image\n00000000 00000004 dtb'
-    + view(0x8000fff8, outRow, rowOf(0x8000fff8, '41 42 43 44 45 46 47 48' + ' ??'.repeat(8), 'ABCDEFGH........')));
+    + view(0x8000fff8, outRow, rowOf(0x8000fff8, '41 42 43 44 45 46 47 48' + ' ??'.repeat(8), 'ABCDEFGH........')) + TL0(m.steps));
 });
 
 test('R7 browser shortcuts Ctrl+minus, Ctrl+equals and Ctrl+0 are neither sent to the guest nor cancelled, while a plain key is still prevented once and sent', async () => {
