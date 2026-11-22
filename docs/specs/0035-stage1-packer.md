@@ -4,7 +4,7 @@
 `make` now produces `linux.html`. One file, the reference image (stand-in until Milestone 5), boots offline.
 - **`tools/pack.js`** (new, Node, no npm imports). `node tools/pack.js IMAGE DTB OUT`:
   - builds ONE payload, the DTB bytes followed by the image bytes;
-  - gzips it ONCE with zlib at level 9, then base64-encodes it;
+  - gzips it ONCE with `gzip -9n` (GNU gzip, a child process; see OQ8), then base64-encodes it;
   - writes OUT: the template, with its one classic `<script>` holding the inlined, minified browser modules, the template's own glue and the unpacker;
   - prints a per-component size report.
 - **The inlined modules.** The emulator files that ship (memory, cpu, rv32i, clint, uart, syscon, machine), plus `web/term.js` and `web/loop.js`. `import` lines are removed and the `export` keyword is dropped.
@@ -32,7 +32,7 @@ Each item is a default that was applied; the owner may object to any of them.
      - (c) Ship the source unminified but inside the gzip payload: about 18 KB of base64, worse than (a).
    - (a) also keeps PROJECT.md's premise ("the minifier shortens names") true. It turns the memory entry's "rough until a minifier exists" into real numbers.
 2. **Inlining into one classic script.**
-   - Remove every `import { … } from './x.js';` line (all of them are single-line named imports with no `as`). Drop `export` from `export const|let|function|class`.
+   - Remove every `import { a, b } from './x.js';` line (single-line named imports; `as` is not accepted and must fail the build, K6). Drop `export` from `export const|let|function|class`.
    - Order: every module comes after the modules it imports. Then `term.js` and `loop.js`, then the template's script text, then `unpack.js`.
    - Any other import or export form must make the build fail: a leftover `export` is a SyntaxError in a classic script.
    - The combined code must compile as a classic script before it is written, so that duplicate top-level names fail the build. The current shipped top-level names (verified by grep) have no duplicates and none is a page global: RAM_BASE, DEFAULT_RAM_SIZE, hex, MemoryAccessError, mask, Bus, Cpu, illegal, csrMasks, high, unsigned, div, rem, alu, arith, upper, memory, jump, rv32i, clint, uart, syscon, STOP, machine, term, loop, keys, key.
@@ -55,7 +55,7 @@ Each item is a default that was applied; the owner may object to any of them.
    - Raw bytes are a size candidate (-18 B) once #43's browser matrix has run.
 6. **Base64 decode with `atob` [default].** `Uint8Array.fromBase64` would save about 20 B, but Node 24 (the container) lacks it, so the Node tests could not run the real unpacker. Its browser support (Safari 18.2+, Chrome 140+) also waits for #43. This is a size candidate.
 7. **The emulator stays as plain text in the script.** That follows the design's budget row ("stored as plain text") and the issue's wording. Moving the code into the gzip payload and running it with `Function` would save about 2.2 KB in the file (5.9 KB → about 2.6 KB gzipped → about 3.5 KB base64) for about 30 B of glue. It is a size candidate for Milestone 7.
-8. **zlib level 9, as the issue says.** zopfli (Debian package, gzip-compatible, same decoder) typically gives a 3 to 8% smaller gzip, about 60 to 125 KB in the file at today's size. Stage 2 (xz) replaces gzip in Milestone 7, so zopfli pays only if stage 2 slips. It is a size candidate.
+8. **GNU `gzip -9n`, not Node zlib (changed after review).** Node 24 bundles Chromium's zlib fork: level 9 gave 1,587,997 B on the reference payload; GNU gzip 1.13 `-9n` gives 1,561,234 B (-26,763 B, about -35.7 KB in the file). Issue #38 never names zlib. pack.js runs `gzip -9n` with a raised `maxBuffer`; `-n` drops name and time and the OS byte is fixed, so the output no longer depends on the host's Node (a Windows host wrote OS byte 10). gzip is Debian Essential, so it is in the image. zopfli (3 to 8% smaller again, same decoder) stays a size candidate, useful only if stage 2 slips; so does `DecompressionStream('deflate-raw')` with the gzip header and trailer stripped (net -17 B, needs K2 relaxed).
 9. **`make size` lands now.**
    - It runs the build and exits non-zero while the file is above 1,048,576 B. So it fails until Milestone 7, which is honest.
    - `make` alone always succeeds at any size, as M4 allows.
@@ -98,7 +98,7 @@ Atomicity: pack writes OUT once, at the end, so a failed build leaves OUT unchan
 
 **`node tools/pack.js IMAGE DTB OUT`.**
 - Reads IMAGE, DTB, `web/template.html` and the modules named in OQ2, relative to its own location.
-- P = DTB ‖ IMAGE. G = one gzip member of P at zlib level 9. B = base64 of G; padding may be dropped, because `atob` accepts both.
+- P = DTB ‖ IMAGE. G = one gzip member of P made by `gzip -9n`. B = base64 of G; padding may be dropped, because `atob` accepts both.
 - The code is minified as one classic script with terser (top-level mangling, `ascii_only`). Then B goes into the unpacker's string, unchanged.
 - OUT = the template bytes before its `<script>`, then `<script>`, then the code with B inside, then `</script>`, then whatever followed in the template (nothing today).
 - Exit 0, with the report on stdout, one `label: N` line each, in this order:
@@ -160,7 +160,7 @@ The tests:
 - **K2 one compression pass (1 test).** From the K1 OUT, take the payload: the one run of at least 1,000 base64-alphabet characters.
   - (a) `zlib.gunzipSync(atob-decoded)` equals DTB ‖ image exactly.
   - (b) The last 4 bytes, read little-endian (ISIZE), equal 101,539: one member over the whole payload.
-  - (c) Its length is at most `zlib.gzipSync(DTB‖image, {level: 9}).length`.
+  - (c) Its length is at most `zlib.gzipSync(DTB‖image, {level: 9}).length`, and on K8 at most the length of `gzip -9n` run on the same bytes.
   - (d) No second run of 1,000 or more base64 characters exists in the file.
 - **K3 report (1 test).** From the K1 run, every label in the table appears once, in order.
   - `image` 100,003, `dtb` 1,536.
@@ -183,7 +183,7 @@ The tests:
   Each gives a non-zero exit, non-empty stderr, and no OUT file.
 - **K8 reference round trip (1 test, needsBuild).** K1 and K2 with `build/ref/Image` and `build/dts/ref.dtb`:
   - the arguments are byte-identical and the RAM is equal;
-  - `gzip` ≤ the level-9 size;
+  - `gzip` ≤ the level-9 size and ≤ the `gzip -9n` size;
   - `dtb` is 1,536.
   - Diagnostics: the full report.
 
