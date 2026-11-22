@@ -33,9 +33,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
-import { Bus, MemoryAccessError, RAM_BASE, hex } from '../emulator/memory.js';
+import { Cpu } from '../emulator/cpu.js';
+import { Bus, RAM_BASE, hex } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 // --- encoders ---------------------------------------------------------------
 
@@ -80,6 +81,7 @@ function setup(words, { regs = {}, ram = {} } = {}) {
   for (const at in ram) bus.ram.set(ram[at], +at);
   for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
   for (const n in regs) cpu.regs[n] = regs[n];
+  arm(cpu);
   return { bus, cpu, before: Int32Array.from(cpu.regs), ramBefore: Uint8Array.from(bus.ram) };
 }
 
@@ -114,23 +116,15 @@ function store(word, writes, { regs, ram } = {}) {
   assert.strictEqual(bad, -1, label + ' wrong RAM byte at offset ' + bad);
 }
 
-// A step that must throw `type` carrying `fields`, and then leave every
-// register, pc and RAM byte as it was.
-function fails(word, type, fields, { regs, ram } = {}) {
-  const { cpu, bus, before, ramBefore } = setup(word, { regs, ram });
-  const label = hex(word);
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof type, label + ' error type, got ' + e);
-    for (const k in fields) assert.strictEqual(e[k], fields[k], label + ' error.' + k);
-    return true;
-  }, label + ' should throw');
-  assert.deepEqual(cpu.regs, before, label + ' registers changed');
-  assert.strictEqual(cpu.pc, PC, label + ' pc moved');
-  assert.strictEqual(firstDiff(bus.ram, ramBefore), -1, label + ' RAM changed');
+// A step that must trap with `cause` and `tval`, and then leave every register
+// and RAM byte as it was (the shared trap check also covers pc and the CSRs).
+function trapsWith(word, cause, tval, { regs, ram } = {}) {
+  const { cpu } = setup(word, { regs, ram });
+  expectTrap(cpu, cause, tval, { label: hex(word) });
 }
 
-const busFault = (word, address, kind, opts) => fails(word, MemoryAccessError, { address, kind }, opts);
-const illegal = (word, opts) => fails(word, IllegalInstructionError, { pc: PC, instruction: word }, opts);
+const busFault = (word, address, kind, opts) => trapsWith(word, kind === 'load' ? 5 : 7, address, opts);
+const illegal = (word, opts) => trapsWith(word, 2, 0, opts);
 
 // --- encoder anchor ---------------------------------------------------------
 

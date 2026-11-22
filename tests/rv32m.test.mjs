@@ -24,9 +24,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
+import { Cpu } from '../emulator/cpu.js';
 import { Bus, RAM_BASE, hex } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 const OP = 0x33, OP_IMM = 0x13, PC = RAM_BASE + 0x400;
 const MUL = 0, MULH = 1, MULHSU = 2, MULHU = 3, DIV = 4, DIVU = 5, REM = 6, REMU = 7; // funct3
@@ -49,6 +50,7 @@ function setup(word, regs = {}) {
   bus.ram.set([word & 0xff, (word >>> 8) & 0xff, (word >>> 16) & 0xff, (word >>> 24) & 0xff], at);
   for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
   for (const n in regs) cpu.regs[n] = regs[n];
+  arm(cpu);
   return { cpu, before: Int32Array.from(cpu.regs) };
 }
 
@@ -64,16 +66,8 @@ function check(word, want, { rd = 1, regs, label = '' } = {}) {
 }
 
 function checkIllegal(word) {
-  const { cpu, before } = setup(word, { 1: 0x5a5a5a5a });
-  const tag = hex(word);
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof IllegalInstructionError, tag + ' error type');
-    assert.strictEqual(e.pc, PC, tag + ' error pc');
-    assert.strictEqual(e.instruction, word, tag + ' error word');
-    return true;
-  }, tag + ' should be illegal');
-  assert.deepEqual(cpu.regs, before, tag + ' registers changed');
-  assert.strictEqual(cpu.pc, PC, tag + ' pc moved');
+  const { cpu } = setup(word, { 1: 0x5a5a5a5a });
+  expectTrap(cpu, 2, 0, { label: hex(word) });
 }
 
 // --- encoder -----------------------------------------------------------------

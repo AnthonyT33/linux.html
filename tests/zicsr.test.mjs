@@ -27,9 +27,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
+import { Cpu } from '../emulator/cpu.js';
 import { Bus, RAM_BASE, hex } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 const PC = RAM_BASE + 0x400;
 const CSRRW = 1, CSRRS = 2, CSRRC = 3, CSRRWI = 5, CSRRSI = 6, CSRRCI = 7; // funct3
@@ -67,18 +68,12 @@ function check(word, { rd = 6, want = 0, regs, c, after = {}, label = '' } = {})
   assert.deepEqual(changedCsrs(cpu, cBefore), [], tag + ' CSR file');
 }
 
+// An illegal word traps (cause 2, mtval 0) and changes no register, CSR other than the
+// trap's own, or RAM; the CSR it names is among the unchanged.
 function checkIllegal(word, { regs, c } = {}) {
-  const { cpu, before, cBefore } = setup(word, { regs, c });
-  const tag = hex(word);
-  assert.throws(() => cpu.step(), (e) => {
-    assert.ok(e instanceof IllegalInstructionError, tag + ' error type, got ' + e);
-    assert.strictEqual(e.pc, PC, tag + ' error pc');
-    assert.strictEqual(e.instruction, word, tag + ' error word');
-    return true;
-  }, tag + ' should be illegal');
-  assert.deepEqual(cpu.regs, before, tag + ' registers changed');
-  assert.strictEqual(cpu.pc, PC, tag + ' pc moved');
-  assert.deepEqual(changedCsrs(cpu, cBefore), [], tag + ' CSR file changed');
+  const { cpu } = setup(word, { regs, c });
+  arm(cpu);
+  expectTrap(cpu, 2, 0, { label: hex(word) });
 }
 
 // Writes x5 to the CSR with CSRRW, then reads it back with csrr x6.
@@ -97,9 +92,9 @@ test('the CSR encoder reproduces three words taken from the RISC-V bit layout', 
   assert.equal(csr(CSRRWI, 6, 5, MSCRATCH), 0x3402d373); // csrrwi x6,mscratch,5
 });
 
-test('a fresh Cpu reads 0 from every implemented CSR except misa, which reads 0x40001101 (RV32 with A, I and M)', () => {
+test('a fresh Cpu reads 0 from every implemented CSR except misa, which reads 0x40101101 (RV32 with A, I, M and U)', () => {
   for (const n of TABLE) {
-    const want = n === MISA ? 0x40001101 : 0;
+    const want = n === MISA ? 0x40101101 : 0;
     const { cpu } = setup(csr(CSRRS, 6, 0, n));
     cpu.step();
     assert.equal(cpu.regs[6] >>> 0, want, 'csr 0x' + n.toString(16));
@@ -162,7 +157,7 @@ test('a write to a read-only CSR is illegal, and the write forms are decided by 
 
 test('writing all ones keeps only the writable bits of each CSR, misa ignores the write without a fault, and mtvec drops its low two bits', () => {
   const rows = [ // [csr, value read back after writing 0xFFFFFFFF]
-    [MSTATUS, 0x1888], [MISA, 0x40001101], [MIE, 0x888], [MTVEC, 0xfffffffc], [MEPC, 0xfffffffc],
+    [MSTATUS, 0x1888], [MISA, 0x40101101], [MIE, 0x888], [MTVEC, 0xfffffffc], [MEPC, 0xfffffffc],
     [MSCRATCH, 0xffffffff], [MCAUSE, 0xffffffff], [MTVAL, 0xffffffff], [MIP, 0],
   ];
   for (const [n, want] of rows) assert.equal(writeThenRead(n, -1), want, 'csr 0x' + n.toString(16));

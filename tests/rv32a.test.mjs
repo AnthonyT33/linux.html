@@ -21,11 +21,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Cpu, IllegalInstructionError } from '../emulator/cpu.js';
-import { Bus, MemoryAccessError, RAM_BASE, hex } from '../emulator/memory.js';
+import { Cpu } from '../emulator/cpu.js';
+import { Bus, RAM_BASE, hex } from '../emulator/memory.js';
 import { rv32i } from '../emulator/rv32i.js';
+import { arm, expectTrap } from './trap-check.mjs';
 
 const AMO = 0x2f, PC = RAM_BASE + 0x400, D = RAM_BASE + 0x800;
+const VEC = RAM_BASE + 0xc00; // mtvec: the default handler address would sit on the data word D
 const ADD = 0, SWAP = 1, LR = 2, SC = 3, XOR = 4, OR = 8, AND = 12, MIN = 16, MAX = 20, MINU = 24, MAXU = 28; // funct5
 const BELOW = 0xa5a5a5a5, ABOVE = 0x5a5a5a5a;
 
@@ -42,6 +44,7 @@ function world(m = 0x12345678, bus = new Bus(4096)) {
   for (let n = 1; n < 32; n++) cpu.regs[n] = 0x1000 + n;
   cpu.regs[2] = D;
   cpu.regs[4] = D + 4;
+  arm(cpu, VEC);
   bus.store32(D - 4, BELOW);
   bus.store32(D, m);
   bus.store32(D + 4, ABOVE);
@@ -234,20 +237,12 @@ test('aq and rl are ignored: any combination gives the results of aq = rl = 0', 
   }
 });
 
-test('a faulting address throws MemoryAccessError for a load and changes no register, pc or RAM', () => {
+test('a faulting address traps with load access fault 5 and the address in mtval, and changes no register, pc or RAM', () => {
   for (const [name, word] of [['amoadd', amo(ADD)], ['lr', lr()]]) {
-    const { bus, cpu } = world();
+    const { cpu } = world();
     cpu.regs[2] = 0x1000;
     put(cpu, word);
-    const regs = Int32Array.from(cpu.regs), ram = Uint8Array.from(bus.ram);
-    assert.throws(() => cpu.step(), (e) => {
-      assert.ok(e instanceof MemoryAccessError, name + ' error type, got ' + e);
-      assert.equal(e.kind, 'load', name + ' kind');
-      return true;
-    }, name);
-    assert.deepEqual(cpu.regs, regs, name + ' registers');
-    assert.strictEqual(cpu.pc, PC, name + ' pc');
-    assert.deepEqual(bus.ram, ram, name + ' RAM');
+    expectTrap(cpu, 5, 0x1000, { vector: VEC, label: name });
   }
 });
 
@@ -275,23 +270,14 @@ test('misaligned addresses are not checked: amoadd covers bytes D+1 to D+4 littl
 
 // --- legality ----------------------------------------------------------------
 
-// The word is illegal before any bus access: the same error with x2 = D and with a
-// faulting x2, and nothing changes either time.
+// The word is illegal before any bus access: the same trap (cause 2, mtval 0) with x2 = D
+// and with a faulting x2, and nothing changes either time.
 function assertIllegal(word, label) {
   for (const x2 of [D, 0x1000]) {
-    const { bus, cpu } = world(), tag = label + ' ' + hex(word) + ' x2 ' + hex(x2);
+    const { cpu } = world();
     cpu.regs[2] = x2;
     put(cpu, word);
-    const regs = Int32Array.from(cpu.regs), ram = Uint8Array.from(bus.ram);
-    assert.throws(() => cpu.step(), (e) => {
-      assert.ok(e instanceof IllegalInstructionError, tag + ' error type, got ' + e);
-      assert.strictEqual(e.pc, PC, tag + ' error pc');
-      assert.strictEqual(e.instruction, word, tag + ' error word');
-      return true;
-    }, tag);
-    assert.deepEqual(cpu.regs, regs, tag + ' registers');
-    assert.strictEqual(cpu.pc, PC, tag + ' pc');
-    assert.deepEqual(bus.ram, ram, tag + ' RAM');
+    expectTrap(cpu, 2, 0, { vector: VEC, label: label + ' ' + hex(word) + ' x2 ' + hex(x2) });
   }
 }
 
@@ -310,7 +296,7 @@ test('LR with a nonzero rs2 is illegal and sets no reservation', () => {
     assertIllegal(word, 'lr rs2 ' + rs2);
     const { bus, cpu } = world(0x12345678);
     put(cpu, word);
-    assert.throws(() => cpu.step(), IllegalInstructionError);
+    expectTrap(cpu, 2, 0, { vector: VEC });
     exec(cpu, sc(), 1, { label: 'sc after the illegal lr rs2 ' + rs2 });
     wordIs(bus, D, 0x12345678, 'D after the failed sc');
   }
