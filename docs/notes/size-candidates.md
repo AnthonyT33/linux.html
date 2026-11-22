@@ -21,3 +21,11 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - Registration loops beat repeated `register` calls.
 - One shared decode/ALU path for formats that differ only in operand source.
 - Short error text; every message string ships.
+
+## From #17 (loads/stores in `rv32i.js`, +360 B stripped, about 195 B mangled)
+
+| Idea | Saves | Cost |
+|---|---|---|
+| Already taken: out-of-range `regs[rd + 32]` read/write unifies load and store into one Bus call | about 20 B vs if/else | Relies on `regs` being exactly 32 entries and on no-throw typed-array writes (all engines with DecompressionStream). Costs 3 to 5% of step speed; revisit if the Bus gets a fast RAM path. The if/else version is the readable fallback. |
+| Shared `illegal(cpu, word)` helper for the two `throw new IllegalInstructionError` sites | pays off at 3 or more sites | Do it when branches/system instructions add a third. |
+| Compute `word >> 20` once | about 4 B mangled, about 0 after compression | Not worth it. |
