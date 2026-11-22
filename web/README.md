@@ -43,7 +43,7 @@ Several functions keep their state or locals in spare default parameters after t
 - While held, the panel below is the paused indicator; there is no key hint. A Mac keyboard needs Fn+F8 and Fn+F9.
 
 ## The CPU panel (#40)
-- The panel is shown exactly while the machine is held. The F8 pause and every F9 render the terminal text followed by the panel, through `show`'s second argument, so it is text only (`textContent`) and scrolled into view. F8 resume first runs the resume batch with `send('')`, then renders the terminal text alone, so the panel goes at once even when that batch prints nothing. Other keys and paste while held render nothing, so the panel stays.
+- The panel is shown exactly while the machine is held. The F8 pause and every F9 render the terminal text followed by the panel, through `show`'s second argument, so it is text only (`textContent`) and scrolled into view. F8 resume first runs the resume batch with `send('')`, then renders the terminal text alone, so the panel goes at once even when that batch prints nothing. The five window keys (#41, below) re-render it; other keys and paste while held render nothing, so the panel stays.
 - It is built only in the F8 and F9 branches. Nothing runs per instruction or per batch while the machine runs: the loop's own `show(bytes)` calls render the terminal only.
 - Format: a newline, then 7 lines; every value is 8 lowercase hex digits, zero-padded, so a negative register shows in two's complement. No labels (size); the legend is here.
   1. `pc word text`: pc, the 32-bit word at pc and `disasm(word, pc)`, the node runner's trace line. When pc is outside RAM (`0x80000000` to `0x83ffffff`, for example pc 0 after a trap with mtvec 0) the line is `pc ????????`. Devices are never read (a read would have side effects, such as taking a byte off the UART); the runner would read them. Unspecified: a pc in the last 3 bytes of RAM, where the word read runs off the end.
@@ -51,8 +51,34 @@ Several functions keep their state or locals in spare default parameters after t
   6. the trap CSRs in the node runner's order: mstatus mie mip mtvec mscratch mepc mcause mtval.
   7. the privilege as a number: `00000003` is M-mode, `00000000` is U-mode.
 - The line-1 instruction is the next one to run, the word at pc. If an interrupt is pending and enabled (mip & mie, with mstatus.MIE set), the next step takes the trap instead of running it.
-- **Names the template uses from the inlined script:** `term`, `loop`, `key`, `machine`, `disasm` and memory.js's `hex`. The panel builder `P` and its value formatter `h` are `boot` spare parameters, so they add no page global. `disasm` is called with exactly `(word, pc)`, its exact-arity rule.
-- The decoder's bytes are the report's `inspector` row (`tools/README.md`); the panel glue and the run controls live in the template's script and count in the page row.
+- **Names the template uses:** from the inlined script `term`, `loop`, `key`, `machine`, `disasm` and memory.js's `hex`; from the browser `prompt` (F2, #41). The panel builder `P`, its value formatter `h`, the map pairs `M` and the view base `B` are `boot` spare parameters, so they add no page global. `P` is called with no arguments and `disasm` with exactly `(word, pc)`, their exact-arity rules.
+- From the machine the page reads `cpu.pc`, `cpu.regs`, `cpu.c`, `cpu.p`, `cpu.bus.go` (line 1 of the panel only), `cpu.bus.ram` and `cpu.bus.regions`.
+- The decoder's bytes are the report's `inspector` row (`tools/README.md`); the panel glue, the memory view and the run controls live in the template's script and count in the page row.
+
+## The memory map and hex view (#41)
+- While held, the panel is followed by 6 map lines and 16 view lines, in the same text and built at the same times (F8 pause, F9, and the five window keys below). Nothing of it runs while the machine runs.
+- **Map**, one line per range, `start end name`, both as 8 hex digits, end exclusive:
+  1. to 4. the bus regions in bus order, named by position `ram`, `uart`, `clint`, `syscon`, taken from `cpu.bus.regions` (not constants);
+  5. `image`: `80000000` to `80000000` + the image length;
+  6. `dtb`: a1 to a1 + the DTB length. a1 (`cpu.regs[11]`) is where `machine()` put the DTB (the RISC-V Linux boot protocol), read once in `boot` before the loop's first batch, because the guest overwrites it. It shows as unsigned.
+  - The initramfs has no line: the reference kernel links it into the image, so it lies inside the `image` range, and finding it would need a symbol. Revisit with Milestone 5's own kernel.
+- **View**, 16 rows of 16 bytes from the base B: `address` then 16 bytes as 2 lowercase hex digits, then the 16 bytes as ASCII. Row k starts at B + 16k; every address is taken mod 2^32 (a window across 0xffffffff is unspecified).
+  - A byte outside RAM (`0x80000000` up to `0x80000000` + `bus.ram.length`) shows as `??` and `.`.
+  - ASCII shows 0x20 to 0x7e as the character and every other byte as `.`, so CR, LF, ESC and NUL in guest memory cannot break the layout. Text only: a guest `<` or `&` shows as itself.
+  - **Devices are never read.** The view indexes `bus.ram` directly; `bus.go` would read a device, and a UART read takes a byte off the receive queue. Device registers therefore show `??`.
+- **B** starts at `0x80000000` and has no alignment: the window starts exactly at the target, so after Home the first 4 bytes are the instruction at pc, little-endian. It is kept over F9, resume and the next pause.
+- **Window keys, only while held** (`m.h` truthy). Each one sets B, re-renders the held text scrolled to the end, and cancels the event (the handler returns false), so the browser does not scroll the `<pre>`. It runs no step or batch and sets no timer.
+
+  | Key | B becomes |
+  | --- | --- |
+  | PageDown | B + 256 |
+  | PageUp | B − 256 |
+  | Home | pc |
+  | End | sp (x2) |
+  | F2 | `parseInt(text, 16)` of one `prompt()`. A `0x` prefix is accepted. Cancel or text that is not hex keeps B; so does 0. More than 8 digits is unspecified. |
+
+  While the machine runs these keys are untouched: not cancelled, nothing drawn, no prompt, B unchanged. `key()` maps none of them, so they never reach the guest. A Mac needs Fn+Up, Fn+Down, Fn+Left, Fn+Right and Fn+F2. Keys with modifiers are unspecified.
+- The prompt's text only ever reaches `parseInt`, never the DOM.
 
 ## Why the page looks the way it does
 - `*{margin:0}` covers both the body's and the `<pre>`'s default margins, so the `<pre>` at `height:100vh` fills the window without a page scrollbar; `overflow:auto` gives it its own.
