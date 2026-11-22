@@ -40,6 +40,7 @@
 export const syscon = stop => ({
   load() {},
   // Braces: SC.W keeps the result of a Bus store, so store() returns nothing.
-  // `|` on booleans binds tighter than `&&`, so no parentheses are needed.
-  store(o, s, v) { v == 0x5555 | v == 0x7777 && stop(v) },
+  // A difference is 0 only on an exact match, so stop runs for those two values
+  // alone; `a && b || call` is shorter than two `==` joined by `|`.
+  store(o, s, v) { v - 0x5555 && v - 0x7777 || stop(v) },
 });

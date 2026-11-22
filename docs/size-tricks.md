@@ -123,6 +123,9 @@ The CLINT (`emulator/clint.js`, 150 B minified) keeps its registers in a plain o
 ### The UART is two methods and one kept register
 The UART (`emulator/uart.js`, 105 B minified) holds no register file: only LCR is kept, as a third factory parameter (closure state for free, about 11 B less than a body with `let`). The host owns both directions: output is one callback, input is the host's own array. An empty `shift()` gives undefined, which the Bus mask turns into 0, and the data-ready bit is `0 in rx` (4 B shorter than `rx.length > 0`; valid because the host only pushes and the device only shifts, so `rx` has no holes). A THR store is dropped while the divisor latch is open by one test, `offset | lcr & 128`. No interrupt line, so no IER or IIR state: the guest polls. Cost: wider-than-byte and out-of-range accesses are unspecified (documented in the header). (#28)
 
+### Two exact values as chained subtractions
+The syscon (`emulator/syscon.js`, 73 B minified) has no state: `load(){}` returns undefined, which the Bus mask turns into 0 (also exactly what regmap's read-before-write needs), and the raw stored value is the reason, so the device carries no strings or exit codes. The two-value match is `v - 0x5555 && v - 0x7777 || stop(v)`: a difference is 0 only on an exact match, and `a && b || call` is 1 B shorter than `v == a | v == b && call` (74 B). The same `x || call` shape is in the UART's THR test. No offset or width decode: Linux makes one 32-bit store at offset 0, and an `sb` can never match. (#29)
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
