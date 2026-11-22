@@ -101,6 +101,7 @@
 // the debugger breakpoint. Both trap (see cpu.js): ECALL with cause 8 + p
 // (8 from U, 11 from M), EBREAK with 3. WFI waits for an interrupt, and a
 // no-op is a legal wait: step() checks interrupts before every fetch anyway.
+// It also sets cpu.w (truthy), a hint for the host that the guest is idle.
 // There is no TW bit and no S-mode, so WFI is legal in U too. MRET returns
 // from a trap: p = MPP, MIE = MPIE, MPIE = 1, MPP = 0 (other mstatus bits
 // kept), pc = mepc; in U it is illegal. Of the SYSTEM words with funct3 0 or
@@ -389,11 +390,13 @@ export const rv32i = cpu => {
       // completes.
       : word == 0x30200073 && cpu.p
       ? (cpu.p = (v = c[0x300]) >> 11 & 3, c[0x300] = v & ~0x1888 | v >> 4 & 8 | 128, cpu.pc = c[0x341] - 4)
-      // WFI is a no-op (0 stored into x0). Otherwise, once the opcode is
+      // WFI sets cpu.w, so a host run loop can see the guest is idle and
+      // sleep; nothing in emulator/ reads or clears it. The 1 also lands in
+      // x0, which step() resets. Otherwise, once the opcode is
       // 0x73, `word >> 7 & -8193` is zero only for ECALL and EBREAK:
       // EBREAK's one extra bit, 20, lands on bit 13 and is masked out, and
       // `>>` makes a word with bit 31 set negative, never zero. Their causes
       // are 3 for EBREAK (word >> 20 is 1) and 8 + p for ECALL (8 from U, 11
       // from M); every other word is illegal.
-      : word - 0x10500073 && illegal(word >> 7 & -8193 ? 2 : word >> 20 ? 3 : 8 + cpu.p));
+      : word - 0x10500073 ? illegal(word >> 7 & -8193 ? 2 : word >> 20 ? 3 : 8 + cpu.p) : cpu.w = 1);
 };
