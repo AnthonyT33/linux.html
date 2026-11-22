@@ -1,0 +1,46 @@
+// The zero-network check: netcheck(text) lists everything in an HTML file's
+// plaintext that would make the page load something, as "<rule> <match>"
+// strings, empty when clean. `node tools/netcheck.js FILE...` checks files.
+// It is a guard against accidents, not an adversary: names built at run
+// time, setAttribute, navigation and the like are not caught (tools/README.md).
+
+import { readFileSync } from 'node:fs';
+
+// The payload: a quoted run of 1,000 or more base64 characters, exactly what
+// pack writes. It is guest data, never decoded, and the alphabet holds no
+// ':', '.', '=', '(' or quote, so removing it cannot hide a URL or attribute.
+const PAYLOAD = /"[A-Za-z0-9+/]{1000,}"/g;
+
+// The rest of a URL or value, so a finding shows the whole address.
+const REST = String.raw`[^\s"'\`<>)]*`;
+
+// The allowed-value tests sit inside one lookahead each, whitespace and quote
+// included: a `\s*` before a lookahead could give back a space and let
+// `url( "data:,x" )` pass the test on the space instead.
+const RULES = [
+  ['scheme', `[a-z][a-z0-9+.-]*://${REST}`, 'i'],
+  ['protocol-relative', `(?<=^|["'\`=(\\s])//[a-z0-9]${REST}`, 'i'],
+  // JS names are case-sensitive; Worker also covers SharedWorker and serviceWorker.
+  ['api', String.raw`fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|Worker|import\s*\(`, ''],
+  ['attribute', String.raw`(?<![\w$-])(?:src|srcset|href|action|formaction|poster)\s*=(?!=)(?!\s*["']?(?:#|data:))\s*["']?` + REST, 'i'],
+  ['css', String.raw`url\((?!\s*["']?(?:#|data:))\s*["']?${REST}|@import`, 'i'],
+].map(([id, source, flags]) => [id, new RegExp(source, flags + 'g')]);
+
+export const netcheck = (text) => {
+  const plain = text.replace(PAYLOAD, '""');
+  return RULES.flatMap(([id, re]) => [...plain.matchAll(re)].map((m) => `${id} ${m[0]}`));
+};
+
+if (import.meta.main) {
+  const files = process.argv.slice(2);
+  if (!files.length) {
+    console.error('usage: node tools/netcheck.js FILE...');
+    process.exit(2);
+  }
+  for (const file of files) {
+    for (const f of netcheck(readFileSync(file, 'utf8'))) {
+      console.error(`${file}: ${f}`);
+      process.exitCode = 1;
+    }
+  }
+}
