@@ -45,6 +45,11 @@ The shell tests (`makefile-test.sh` and the other `*-test.sh` files) are not fou
     docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh tests/riscv-tests-test.sh
     docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh tests/ref-pins-test.sh
 
+`kernel/test-build.sh` (issue #45) checks `kernel/build.sh` with fakes only: a fake kernel tarball, stub `make` and `wget`, and the real GNU `patch`, so it takes seconds and needs no network. It covers the clean build, the build-time line, the warm run, patch order and failures, the stamp rule (a patch or version change rebuilds, a fragment change keeps the tree), the fragment check and the rule that a failed run leaves no stale output. `KERNEL_REAL_BUILD=1` adds a real cold and warm kernel build (about 1.5 GB of space and minutes; it needs the network or a cached tarball). `makefile-test.sh` also checks the `make kernel` wiring.
+
+    docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh kernel/test-build.sh
+    docker run --rm -v "$PWD":/work -w /work linuxhtml-tools env KERNEL_REAL_BUILD=1 sh kernel/test-build.sh
+
 ## rv32mi
 
 `rv32mi-p-*` is the machine-mode suite. It has 16 tests, and the emulator passes 10 of them. The other 6 sit in `EXCLUDED` in `riscv-tests.test.mjs` and show as skipped, each with a reason from a fixed list: S-mode, counters, PMP, triggers or misaligned traps. A test that fails for any other reason is a defect to fix, not to exclude.

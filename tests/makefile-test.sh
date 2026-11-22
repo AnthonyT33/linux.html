@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -120,6 +120,18 @@ onhost ref-image > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/ref-image.sh"*) ok "host ref-image: runs tools/ref-image.sh";; *) bad "host ref-image: runs tools/ref-image.sh (got: $log)";; esac
 case "$log" in *"tools/ref-image.sh"*" -it "*|*" -it "*"tools/ref-image.sh"*) bad "host ref-image: is not interactive (got: $log)";; *"tools/ref-image.sh"*) ok "host ref-image: is not interactive";; *) bad "host ref-image: is not interactive (no run logged)";; esac
+
+# kernel builds in the lhtml-kernel volume (not the repo mount: Docker Desktop's case-insensitive mount would merge files whose names differ in case) and, like ref-image, never with -it.
+rm -f "$T/docker.log"
+onhost kernel > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"-v lhtml-kernel:/kbuild"*"linuxhtml-tools kernel/build.sh"*) ok "host kernel: runs kernel/build.sh with the lhtml-kernel volume";; *) bad "host kernel: runs kernel/build.sh with the lhtml-kernel volume (got: $log)";; esac
+case "$log" in *" -it "*) bad "host kernel: is not interactive (got: $log)";; *"kernel/build.sh"*) ok "host kernel: is not interactive";; *) bad "host kernel: is not interactive (no run logged)";; esac
+
+# make test never builds a kernel: the default suite stays fast.
+rm -f "$T/docker.log"
+onhost test > /dev/null 2>&1
+{ grep -q 'node --test' "$T/docker.log" 2>/dev/null && ! grep -q 'kernel/build.sh' "$T/docker.log"; } && ok "host test: does not run kernel/build.sh" || bad "host test: does not run kernel/build.sh"
 
 # make test builds the riscv-tests and makes the reference inputs first: those container runs happen before node --test.
 rm -f "$T/docker.log"
