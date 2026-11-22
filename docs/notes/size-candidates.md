@@ -74,3 +74,10 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - A pause/step button or an on-page "paused" marker: about 40 to 80 B for the button (plus an inline handler), 25 to 35 B for a title marker. Revisit with #40's panel, which can show it for free.
 - Calling `preventDefault` on F8/F9: 0 B saved, and Firefox's F9 Reader View is still to check in #43.
 - Skipping the re-render on a step with no new output: a few bytes more code for a scroll-to-bottom nicety.
+
+## Declined in #40 (CPU panel)
+- ABI register names (about +10 to 15 B), CSR names (about +55 B), an M/U letter for the privilege mode (about +8 B): the legend in the README does the job.
+- Instructions per second and a step counter: need a running counter and a clock read per refresh.
+- A low-rate panel refresh while running: costs a timer and breaks "nothing runs while the guest runs"; revisit with the boot timeline (#42).
+- A mnemonic-only mini decoder (about 300 to 500 B) in place of `disasm.js` (1,317 B): loses operands and duplicates a decoder that is golden-tested.
+- The fetch-fault guard (about 20 B) stays; it was the first thing to cut if the budget had been tight.

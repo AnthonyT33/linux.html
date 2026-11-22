@@ -171,6 +171,12 @@ Two keys in the existing handler, nothing else.
 - Measured and equal (1,541): the F-key branch after the key path, an extra `c=e.key` local, reading `e.key` twice. A `c<'F8'|c>'F9'` chain was 1,546.
 - The zoom fix `!k||s(...)` costs 1 B; making `key()` return 0 also costs 1 B and would block AltGr characters below "@" on some layouts if folded into its first test.
 
+### The CPU panel in 225 B (#40)
+- One callback does the layout: `h=(v,i)=>(i%8?' ':'\n')+hex(v).slice(2)` is passed straight to `map`; the index is undefined when called as `h(pc)`, which yields the leading newline for line 1 too (-19 B against a helper plus a wrapping map).
+- `a=c.pc` as a spare parameter (-5 B); the fault guard is a range test `a>>>26^32` (shorter than try/catch); CSR numbers as offsets from 768.
+- `show(o,...)` instead of `show([],...)` on F8 (-1 B), valid because `o` is empty there.
+- Measured and not smaller: `' \n'[+!(i%8)]`, a literal `[768,...]` list, subarray or string CSR tables, folding priv into the map.
+
 ### The packer: where the bytes went (#38)
 `tools/pack.js` builds one payload (DTB then image), compresses it once and inlines the emulator. The page costs: unpacker 175 B, template 486 B raw, emulator 4,134 B minified, whole script 5,402 B.
 - Layout header: none. The DTB length is a literal in the unpacker (4 digits with the DTB first; 7 with the image first), and `machine()` already places both parts.
