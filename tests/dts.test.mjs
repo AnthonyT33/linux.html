@@ -232,7 +232,7 @@ needs([DTB], 'make dtb', 'cpus: timebase 1 MHz and hart 0 as rv32ima; the boot h
 needs([DTB], 'make dtb', 'chosen: bootargs is exactly earlycon and stdout-path names the ns16550a uart node', {}, () => {
   const root = tree();
   const chosen = at(root, '/chosen');
-  // The 8250 OF earlycon takes the port from stdout-path; console=ttyS0 is not needed (spec 0043 OQ2).
+  // The 8250 OF earlycon takes the port from stdout-path; console=ttyS0 is not needed.
   assert.strictEqual(str(chosen, 'bootargs'), 'earlycon');
   const path = str(chosen, 'stdout-path');
   const target = at(root, path.split(':')[0]);
