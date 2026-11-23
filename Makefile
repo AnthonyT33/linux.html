@@ -42,8 +42,8 @@ endif
 # Everything `make clean` deletes. Both are git-ignored build outputs.
 OUTPUTS := build linux.html
 
-# Not files: without this, a file named `test` or `clean` (or the kernel/ directory) would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb
+# Not files: without this, a file named `test` or `clean` (or the kernel/ or userland/ directory) would make make skip the recipe.
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb userland
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
 # Not `kernel`: that build takes minutes, so it stays a separate step.
@@ -89,6 +89,9 @@ riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-test
 # owner as every other build output.
 dtb: ## Compile dts/machine.dts into build/dts/machine.dtb (dtc, padded to 64 B)
 	@$(RUN) sh -c 'mkdir -p build/dts && dtc -a 64 -I dts -O dtb -o build/dts/machine.dtb dts/machine.dts'
+
+userland: ## Build every userland/*.c as a bFLT (and an ELF for qemu-riscv32) into build/userland
+	@$(RUN) make -C userland
 
 # On the host this is four container runs: the riscv-tests build, the reference
 # inputs and our tree first (the tests need them), then node --test.
