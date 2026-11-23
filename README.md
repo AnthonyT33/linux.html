@@ -31,6 +31,8 @@ What works today:
 
 Open `linux.html` in any current desktop browser. The page decompresses the kernel with its own LZMA2 decoder (no browser decompression API), boots it, and shows the console. Click the page and type.
 
+The page is declared windows-1252 and carries the compressed kernel as raw bytes, one byte per character, so the browser must decode it as windows-1252 (`document.characterSet` shows it). From disk nothing overrides that. A web server that sends `Content-Type: text/html; charset=utf-8` (GitHub Pages does) overrides the page's own declaration, and the page then fails to boot, so serve it with no charset or with `windows-1252`, or offer it as a download.
+
 With our kernel: type at the `# ` prompt (there is no login). With the reference kernel (`linux-ref.html`, from `make ref-html`): log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
 
 Keys:
