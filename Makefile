@@ -39,8 +39,8 @@ RUN_BR := $(DOCKER) -v lhtml-br:/br $(IMAGE)
 RUN_K  := $(DOCKER) -v lhtml-kernel:/kbuild $(IMAGE)
 endif
 
-# Everything `make clean` deletes. Both are git-ignored build outputs.
-OUTPUTS := build linux.html
+# Everything `make clean` deletes. All three are git-ignored build outputs.
+OUTPUTS := build linux.html linux-ref.html
 
 # Not files: without this, a file named `test` or `clean` (or the kernel/ or userland/ directory) would make make skip the recipe.
 .PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel dtb userland
