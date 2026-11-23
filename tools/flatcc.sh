@@ -66,9 +66,11 @@ export SOURCE_DATE_EPOCH=0
 # each non-zero word up to a -1 terminator and refuses one past the program's
 # end. A program with an empty GOT has no terminator there, so its string
 # bytes get "relocated" ("reloc outside program"; see userland/README.md).
+# That end is bss_end - 64, not bss_end: load_flat_file drops the 64-byte flat
+# header from text_len before calc_reloc compares an entry with the length.
 # Header words are big-endian: data_start at byte 12, data_end 16, bss_end 20.
 set -- $(od -An -v -tu4 --endian=big -j12 -N12 "$out")
-od -An -v -tu4 --endian=little -j"$1" -N$(($2 - $1)) "$out" | awk -v end="$3" '
+od -An -v -tu4 --endian=little -j"$1" -N$(($2 - $1)) "$out" | awk -v end="$(($3 - 64))" '
   { for (i = 1; i <= NF; i++) w[n++] = $i }
   END {
     # p must start numeric: an unset p subscripts w[""], not w[0], skipping word 0.
