@@ -177,7 +177,7 @@ export function unlzma(s) {
           i += 4;
           continue;
         }
-        const a = (w & 0xFFFFF000) + (w2 >>> 20);
+        const a = (w & ~0xFFF) + (w2 >>> 20);
         w = 0x117 | w2 << 12;
         w2 = a;
       } else {
@@ -192,7 +192,7 @@ export function unlzma(s) {
         const a = D.getUint32(i + 4) - i;
         w2 = (w >>> 12) | (a << 20);
         // + 0x800: the second instruction's 12-bit immediate is signed.
-        w = 0x17 | (r << 7) | ((a + 0x800) & 0xFFFFF000);
+        w = 0x17 | (r << 7) | ((a + 0x800) & ~0xFFF);
       }
       D.setUint32(i, w, 1);
       D.setUint32(i + 4, w2, 1);
