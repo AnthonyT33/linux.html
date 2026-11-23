@@ -42,13 +42,32 @@
 // bytes would be HTML parse errors, so every output byte is printable ASCII
 // or LF. Why a string literal for the payload: see web/unpack.js.
 //
+// The report: eleven `label: N` lines, then a Markdown table, one row per
+// component, with raw, compressed-alone (gzip -9n of that part alone) and
+// in-file bytes against design.md's budgets. The budgets are informative and
+// never fail the build; only the cap does (Makefile `size`).
+// - Archive rule: the user programs are `initramfs.cpio` in IMAGE's
+//   directory, counted only if its bytes occur in IMAGE (the first occurrence;
+//   the kernel links it uncompressed). Otherwise the row is `-` and the
+//   kernel row is the whole Image.
+// - Payload split: with gz(x) the gzip -9n length, G the `gzip` line and B
+//   the `base64` line, the DTB costs d = G - gz(Image), the programs
+//   u = gz(Image) - gz(Image with the archive cut out), and the kernel the
+//   rest. In file, DTB = round(d*B/G), programs = round(u*B/G), and the kernel
+//   takes the remainder of B, so the column adds up to `total`.
+// - JavaScript rows: emulator and inspector are their lines (each minified
+//   alone, an approximation of its share of the one script), stored as
+//   plain text, so raw = in file. Page and unpacker is the rest of the file
+//   outside the payload, so it has no compressed-alone figure.
+//
 // Why GNU gzip, not node:zlib: Node bundles Chromium's zlib fork, whose
 // level 9 is about 1.7% larger on the reference payload (1,587,997 B against
 // 1,561,234 B). -n drops the name and time and gzip writes a fixed OS byte,
 // so the output does not depend on the host or its Node.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
 import { Script } from 'node:vm';
 import { netcheck } from './netcheck.js';
 
@@ -85,31 +104,61 @@ const inspector = inline('emulator/disasm');
 const code = [emulator, inspector, inline('web/term'), inline('web/loop'), template.slice(start, end), read('web/unpack.js')].join(';\n');
 new Script(code, { filename: 'linux.html script' });
 
+const gzip9n = (input) => {
+  const r = spawnSync('gzip', ['-9n'], { input, maxBuffer: 64 << 20 });
+  if (r.status !== 0) throw new Error('gzip -9n failed (GNU gzip must be on PATH): ' + (r.error || r.stderr));
+  return r.stdout;
+};
 const image = readFileSync(IMAGE), dtb = readFileSync(DTB);
-const gz = spawnSync('gzip', ['-9n'], { input: Buffer.concat([dtb, image]), maxBuffer: 64 << 20 });
-if (gz.status !== 0) throw new Error('gzip -9n failed (GNU gzip must be on PATH): ' +(gz.error || gz.stderr));
-const gzip = gz.stdout;
+const gzip = gzip9n(Buffer.concat([dtb, image]));
 const base64 = gzip.toString('base64').replace(/=+$/, '');
 // SPLIT first: the payload itself may happen to contain the text "SPLIT".
 const script = minify(code).replaceAll('SPLIT', dtb.length).replace('PAYLOAD', `"${base64}"`);
 const file = template.slice(0, start) + script + template.slice(end), total = Buffer.byteLength(file);
+// The 12 KiB budget row. Alone, every top-level name would be unused and
+// dropped, so `machine` is retained. The 16 KiB inspector row is measured the
+// same way: the decoder alone.
+const emMin = minify(emulator, 'passes=3,top_retain=machine'), inMin = minify(inspector, 'passes=3,top_retain=disasm');
 const report = {
   image: image.length,
   dtb: dtb.length,
   gzip: gzip.length,
   base64: base64.length,
   code: script.length - base64.length,
-  // The 12 KiB budget row. Alone, every top-level name would be unused and
-  // dropped, so `machine` is retained.
-  emulator: minify(emulator, 'passes=3,top_retain=machine').length,
-  // The 16 KiB inspector row, measured the same way: the decoder alone.
-  inspector: minify(inspector, 'passes=3,top_retain=disasm').length,
+  emulator: emMin.length,
+  inspector: inMin.length,
   html: total - script.length,
   total,
   'cap margin': CAP - total,
   '1e6 margin': 1e6 - total,
 };
 
+// The table. Payload shares are marginal: what the one stream would lose
+// without the part, scaled from gzip to base64 bytes. The kernel takes the
+// remainder, so the in-file column adds up to the file exactly.
+const gz = (x) => gzip9n(x).length, B = base64.length, share = (x) => Math.round(x * B / gzip.length);
+const whole = gz(image), dtbShare = share(gzip.length - whole);
+let kernel = [image.length, whole, B - dtbShare], programs = ['-', '-', '-'];
+const cpioPath = join(dirname(IMAGE), 'initramfs.cpio'), cpio = existsSync(cpioPath) && readFileSync(cpioPath);
+const at = cpio ? image.indexOf(cpio) : -1;
+if (at >= 0) {
+  const cut = gz(Buffer.concat([image.subarray(0, at), image.subarray(at + cpio.length)]));
+  programs = [cpio.length, gz(cpio), share(whole - cut)];
+  kernel = [image.length - cpio.length, cut, B - dtbShare - programs[2]];
+}
+const page = report.html + report.code - emMin.length - inMin.length;
+const rows = [
+  ['kernel', ...kernel, 778240],
+  ['user programs', ...programs, 61440],
+  ['dtb', dtb.length, gz(dtb), dtbShare, 2048],
+  ['emulator', emMin.length, gz(emMin), emMin.length, 12288],
+  ['inspector', inMin.length, gz(inMin), inMin.length, 16384],
+  ['page and unpacker', page, '-', page, 10240],
+  ['total', '-', '-', total, CAP],
+];
+const table = ['| Component | Raw | Compressed alone | In file | Budget | Margin |', '| --- | ---: | ---: | ---: | ---: | ---: |',
+  ...rows.map((r) => `| ${[...r, r[3] === '-' ? '-' : r[4] - r[3]].join(' | ')} |`)];
+
 offline(OUT, file);
 writeFileSync(OUT, file);
-console.log(Object.entries(report).map(([k, v]) => `${k}: ${v}`).join('\n'));
+console.log(Object.entries(report).map(([k, v]) => `${k}: ${v}`).concat(table).join('\n'));
