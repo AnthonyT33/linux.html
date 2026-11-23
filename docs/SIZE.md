@@ -72,6 +72,7 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | Date | Change | Bytes saved |
 | --- | --- | --- |
 | 2026-11-23 | Baseline table (#59), see above | 0 |
+| 2026-11-23 | #61: the seven `RD_*` initramfs decompressors off (with their zlib, bzip2, LZMA, XZ, LZO, LZ4 and zstd libraries). linux.html 986,316 -> 910,652; Image raw 1,913,516 -> 1,807,020 (-106,496) | 75,664 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 

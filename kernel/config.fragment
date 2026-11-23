@@ -56,9 +56,26 @@ CONFIG_BLK_DEV_INITRD=y
 # Pack our root filesystem into Image. Absolute: kbuild reads it from its
 # objtree in the volume, and every container run mounts the repo at /work.
 CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"
-# Uncompressed: the page compresses everything once, and with RD_GZIP on the
-# choice would otherwise default to GZIP.
+# Uncompressed: the page compresses everything once. Named, because if RD_GZIP
+# (below) were ever turned back on, the choice would default to GZIP.
 CONFIG_INITRAMFS_COMPRESSION_NONE=y
+# No initramfs decompressors: our archive is stored uncompressed, so none of
+# them ever runs. Each one also brings its library (zlib inflate, bzip2, LZMA,
+# XZ with its seven branch filters, LZO, LZ4, zstd with xxhash). All seven off:
+# Image -106,496 B raw, linux.html -75,664 B (measured in #61).
+# CONFIG_RD_GZIP is not set
+# bzip2 decompressor, as above.
+# CONFIG_RD_BZIP2 is not set
+# LZMA decompressor, as above.
+# CONFIG_RD_LZMA is not set
+# XZ decompressor, as above; it is the only user of XZ_DEC.
+# CONFIG_RD_XZ is not set
+# LZO decompressor, as above.
+# CONFIG_RD_LZO is not set
+# LZ4 decompressor, as above.
+# CONFIG_RD_LZ4 is not set
+# zstd decompressor, as above; it is the only user of ZSTD_DECOMPRESS.
+# CONFIG_RD_ZSTD is not set
 # No MMU means user programs are bFLT flat binaries.
 CONFIG_BINFMT_FLAT=y
 # Everything is built in; this also guards against a select turning it on.
