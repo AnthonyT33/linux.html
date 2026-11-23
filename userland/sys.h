@@ -42,6 +42,14 @@
  * *at forms (openat, not open), so every path call takes a directory fd. */
 #define AT_FDCWD -100
 
+/* openat's and pipe2's flags, from include/uapi/asm-generic/fcntl.h (RISC-V has
+ * no override). O_RDONLY is 0, so it needs no name. */
+#define O_WRONLY 01
+#define O_CREAT 0100
+#define O_TRUNC 01000
+#define O_APPEND 02000
+#define O_CLOEXEC 02000000
+
 /* The ecall itself, one helper per argument count, so a call sets only the
  * registers it uses. `register ... __asm__("a0")` pins a variable to that
  * register; a0 is both the first argument and the result, hence "+r". The
