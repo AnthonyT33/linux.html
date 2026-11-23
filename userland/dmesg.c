@@ -5,10 +5,12 @@
  * again and print the same log. Operands are ignored. */
 #include "sys.h"
 
-/* 1 << 17 is the ring's size, 2^CONFIG_LOG_BUF_SHIFT (17 in our kernel config).
- * The `<N>` prefixes make the text a little longer than the ring when it is
- * full; syslog then returns the newest records that fit. Static, so it costs
- * bss (RAM at run time), not file bytes. */
+/* 128 KiB, the size of a ring at CONFIG_LOG_BUF_SHIFT=17. Our kernel config now
+ * sets 12 (a 4 KiB ring), so this is far more than the ring can return; that is
+ * harmless, and shrinking it is a separate decision. If the buffer is smaller
+ * than the text (the `<N>` prefixes make it a little longer than a full ring),
+ * syslog returns the newest records that fit. Static, so it costs bss (RAM at
+ * run time), not file bytes. */
 static char buf[1 << 17];
 
 int main(void)
