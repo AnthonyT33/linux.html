@@ -31,7 +31,7 @@ What works today:
 
 Open `linux.html` in a recent desktop browser (Chrome 132+, Firefox 128+ or Safari 18+; it needs `DecompressionStream` and `Response.bytes()`). The page decompresses the kernel, boots it, and shows the console. Click the page and type.
 
-With our kernel: type at the `# ` prompt (there is no login). With the reference kernel: log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
+With our kernel: type at the `# ` prompt (there is no login). With the reference kernel (`linux-ref.html`, from `make ref-html`): log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
 
 Keys:
 
@@ -57,15 +57,11 @@ make dtb          # compile dts/machine.dts into build/dts/machine.dtb
 make              # pack the page: linux.html, with a per-component size report
 make size         # same, and fail if the file is above 1,048,576 bytes
 make test         # run the test suite in the container (node --test)
+make ref-html     # pack the reference kernel into linux-ref.html; linux.html is left alone
 make help         # list every target
 ```
 
-`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. They default to our own kernel and tree (`build/kernel/Image`, `build/dts/machine.dtb`); `make` compiles the tree but never builds the kernel, so run `make kernel` first. To pack the reference kernel (the one with a login and a shell) instead:
-
-```
-make ref-image
-make KERNEL=build/ref/Image DTB=build/dts/ref.dtb
-```
+`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. They default to our own kernel and tree (`build/kernel/Image`, `build/dts/machine.dtb`); `make` compiles the tree but never builds the kernel, so run `make kernel` first. To pack the reference kernel (the one with a login) into its own page, run `make ref-html`: it fetches the reference inputs itself and writes `linux-ref.html`, which is over the cap. To pack other inputs into `linux.html`, pass `KERNEL=` and `DTB=` paths under the repo to `make`.
 
 On a Windows host with Git Bash, run a target inside the container instead, for example:
 
