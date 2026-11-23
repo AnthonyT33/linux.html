@@ -52,3 +52,7 @@ CONFIG_BINFMT_FLAT=y
 # CONFIG_NET is not set
 # No block layer: the root is an initramfs.
 # CONFIG_BLOCK is not set
+# Read our tree's riscv,isa = "rv32ima". Without this, 6.18 reads only
+# riscv,isa-base and riscv,isa-extensions and boots with an empty ISA list;
+# the older property costs 0 DTB bytes against about 70 for the new pair.
+CONFIG_RISCV_ISA_FALLBACK=y
