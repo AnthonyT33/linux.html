@@ -19,6 +19,7 @@
  * userland/sysnr.sh checks each one against the header our kernel build
  * generates (unistd_32.h). RV32 has a smaller table than RV64: it has no wait4
  * and no vfork, which is why waitid and clone stand in for them below. */
+#define __NR_getcwd 17
 #define __NR_dup3 24
 #define __NR_mkdirat 34
 #define __NR_unlinkat 35
@@ -145,6 +146,8 @@ static inline long getdents64(int fd, void *buf, long n) { return sc3(__NR_getde
 static inline long mkdirat(int dfd, const char *path, int mode) { return sc3(__NR_mkdirat, dfd, (long)path, mode); }
 static inline long unlinkat(int dfd, const char *path, int flags) { return sc3(__NR_unlinkat, dfd, (long)path, flags); }
 static inline long chdir(const char *path) { return sc1(__NR_chdir, (long)path); }
+/* getcwd returns the path's length including its NUL, or a negative errno. */
+static inline long getcwd(char *buf, long n) { return sc2(__NR_getcwd, (long)buf, n); }
 static inline long syslog(int type, char *buf, int n) { return sc3(__NR_syslog, type, (long)buf, n); }
 
 static inline long slen(const char *s)
