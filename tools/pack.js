@@ -1,16 +1,17 @@
-// The stage-1 packer: `node tools/pack.js IMAGE DTB OUT` writes OUT, the one
+// The packer: `node tools/pack.js IMAGE DTB OUT` writes OUT, the one
 // file that boots IMAGE with DTB, and prints a size report.
 //
 // Pipeline:
 // 1. Inline. The shipped emulator modules (memory, cpu, rv32i, clint, uart,
 //    syscon, machine), then the inspector's emulator/disasm.js, then
-//    web/term.js and web/loop.js, then the template's own script, then
-//    web/unpack.js, become one classic script. Every module comes after the
-//    ones it imports.
+//    web/term.js and web/loop.js, then the template's own script, then the
+//    decoder web/lzma.js and web/unpack.js, become one classic script. Every
+//    module comes after the ones it imports.
 // 2. Check that it compiles as a classic script, then minify it with terser.
-// 3. Payload: P = DTB then IMAGE, gzipped once by GNU `gzip -9n`, then base64
-//    with the padding dropped. It goes into the unpacker's string after
-//    minification, so the minifier never sees 2 MB of text.
+// 3. Payload: P = DTB then IMAGE, compressed once by `xz` with the chain XZ
+//    below (RISC-V BCJ, then LZMA2), then base64 with the padding dropped.
+//    It goes into the unpacker's string after minification, so the
+//    minifier never sees 2 MB of text.
 // 4. OUT = the template, with its script's content replaced by the result.
 //    OUT is written once, at the end, so a failed build leaves it unchanged.
 //    Before that, tools/netcheck.js checks the template (its comments never
@@ -43,16 +44,16 @@
 // or LF. Why a string literal for the payload: see web/unpack.js.
 //
 // The report: eleven `label: N` lines, then a Markdown table, one row per
-// component, with raw, compressed-alone (gzip -9n of that part alone) and
+// component, with raw, compressed-alone (xz with XZ of that part alone) and
 // in-file bytes against design.md's budgets. The budgets are informative and
 // never fail the build; only the cap does (Makefile `size`).
 // - Archive rule: the user programs are `initramfs.cpio` in IMAGE's
 //   directory, counted only if its bytes occur in IMAGE (the first occurrence;
 //   the kernel links it uncompressed). Otherwise the row is `-` and the
 //   kernel row is the whole Image.
-// - Payload split: with gz(x) the gzip -9n length, G the `gzip` line and B
-//   the `base64` line, the DTB costs d = G - gz(Image), the programs
-//   u = gz(Image) - gz(Image with the archive cut out), and the kernel the
+// - Payload split: with xz(x) the length of xz with XZ, G the `xz` line and B
+//   the `base64` line, the DTB costs d = G - xz(Image), the programs
+//   u = xz(Image) - xz(Image with the archive cut out), and the kernel the
 //   rest. In file, DTB = round(d*B/G), programs = round(u*B/G), and the kernel
 //   takes the remainder of B, so the column adds up to `total`.
 // - JavaScript rows: emulator and inspector are their lines (each minified
@@ -60,10 +61,18 @@
 //   plain text, so raw = in file. Page and unpacker is the rest of the file
 //   outside the payload, the emulator and the inspector, so it has no compressed-alone figure.
 //
-// Why GNU gzip, not node:zlib: Node bundles Chromium's zlib fork, whose
-// level 9 is about 1.7% larger on the reference payload (1,587,997 B against
-// 1,561,234 B). -n drops the name and time and gzip writes a fixed OS byte,
-// so the output does not depend on the host or its Node.
+// Why xz: LZMA2 after the RISC-V BCJ filter is about 28% smaller than
+// gzip -9 on our kernel (the filter makes JAL and AUIPC targets absolute, so
+// calls to one function become repeated bytes). Browsers ship no LZMA
+// decoder, so the page carries its own, web/lzma.js (about 2 KB), and needs
+// no DecompressionStream. xz writes the same bytes on every host.
+// Why raw (--format=raw), not the .xz container: its stream header, block
+// header, index and check would cost bytes in the file and code in the
+// decoder to skip; a raw stream is only the LZMA2 chunks.
+// Why lc=0,lp=2,pb=2: RISC-V code is 2- and 4-byte aligned, so position bits
+// help and the previous byte does not (on our Image, 397,076 B against
+// 402,568 B for preset 9e alone). Preset 9e's 64 MiB dictionary is larger
+// than the payload, which the decoder relies on.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -101,17 +110,19 @@ offline('web/template.html', template);
 const start = template.indexOf('<script>') + 8, end = template.indexOf('</script>');
 const emulator = ['memory', 'cpu', 'rv32i', 'clint', 'uart', 'syscon', 'machine'].map((n) => inline('emulator/' + n)).join('\n');
 const inspector = inline('emulator/disasm');
-const code = [emulator, inspector, inline('web/term'), inline('web/loop'), template.slice(start, end), read('web/unpack.js')].join(';\n');
+const code = [emulator, inspector, inline('web/term'), inline('web/loop'), template.slice(start, end), inline('web/lzma'), read('web/unpack.js')].join(';\n');
 new Script(code, { filename: 'linux.html script' });
 
-const gzip9n = (input) => {
-  const r = spawnSync('gzip', ['-9n'], { input, maxBuffer: 64 << 20 });
-  if (r.status !== 0) throw new Error('gzip -9n failed (GNU gzip must be on PATH): ' + (r.error || r.stderr));
+// XZ: the one filter chain, for the payload and for every report figure.
+const XZ = ['--format=raw', '--riscv', '--lzma2=preset=9e,lc=0,lp=2,pb=2'];
+const xz = (input) => {
+  const r = spawnSync('xz', XZ, { input, maxBuffer: 256 << 20 });
+  if (r.status !== 0) throw new Error('xz failed (xz 5.6 or later with --riscv must be on PATH): ' + (r.error || r.stderr));
   return r.stdout;
 };
 const image = readFileSync(IMAGE), dtb = readFileSync(DTB);
-const gzip = gzip9n(Buffer.concat([dtb, image]));
-const base64 = gzip.toString('base64').replace(/=+$/, '');
+const stream = xz(Buffer.concat([dtb, image]));
+const base64 = stream.toString('base64').replace(/=+$/, '');
 // SPLIT first: the payload itself may happen to contain the text "SPLIT".
 const script = minify(code).replaceAll('SPLIT', dtb.length).replace('PAYLOAD', `"${base64}"`);
 const file = template.slice(0, start) + script + template.slice(end), total = Buffer.byteLength(file);
@@ -122,7 +133,7 @@ const emMin = minify(emulator, 'passes=3,top_retain=machine'), inMin = minify(in
 const report = {
   image: image.length,
   dtb: dtb.length,
-  gzip: gzip.length,
+  xz: stream.length,
   base64: base64.length,
   code: script.length - base64.length,
   emulator: emMin.length,
@@ -134,25 +145,25 @@ const report = {
 };
 
 // The table. Payload shares are marginal: what the one stream would lose
-// without the part, scaled from gzip to base64 bytes. The kernel takes the
+// without the part, scaled from xz to base64 bytes. The kernel takes the
 // remainder, so the in-file column adds up to the file exactly.
-const gz = (x) => gzip9n(x).length, B = base64.length, share = (x) => Math.round(x * B / gzip.length);
-const whole = gz(image), dtbShare = share(gzip.length - whole);
+const len = (x) => xz(x).length, B = base64.length, share = (x) => Math.round(x * B / stream.length);
+const whole = len(image), dtbShare = share(stream.length - whole);
 let kernel = [image.length, whole, B - dtbShare], programs = ['-', '-', '-'];
 const cpioPath = join(dirname(IMAGE), 'initramfs.cpio'), cpio = existsSync(cpioPath) && readFileSync(cpioPath);
 const at = cpio ? image.indexOf(cpio) : -1;
 if (at >= 0) {
-  const cut = gz(Buffer.concat([image.subarray(0, at), image.subarray(at + cpio.length)]));
-  programs = [cpio.length, gz(cpio), share(whole - cut)];
+  const cut = len(Buffer.concat([image.subarray(0, at), image.subarray(at + cpio.length)]));
+  programs = [cpio.length, len(cpio), share(whole - cut)];
   kernel = [image.length - cpio.length, cut, B - dtbShare - programs[2]];
 }
 const page = report.html + report.code - emMin.length - inMin.length;
 const rows = [
   ['kernel', ...kernel, 778240],
   ['user programs', ...programs, 61440],
-  ['dtb', dtb.length, gz(dtb), dtbShare, 2048],
-  ['emulator', emMin.length, gz(emMin), emMin.length, 12288],
-  ['inspector', inMin.length, gz(inMin), inMin.length, 16384],
+  ['dtb', dtb.length, len(dtb), dtbShare, 2048],
+  ['emulator', emMin.length, len(emMin), emMin.length, 12288],
+  ['inspector', inMin.length, len(inMin), inMin.length, 16384],
   ['page and unpacker', page, '-', page, 10240],
   ['total', '-', '-', total, CAP],
 ];
