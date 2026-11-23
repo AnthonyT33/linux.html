@@ -1,46 +1,22 @@
-// The stage-1 packer tools/pack.js (issue #38): `node tools/pack.js IMAGE DTB OUT` builds ONE gzip of DTB then image,
-// base64 of it, and a page whose single classic script holds the minified modules, the template's glue and the
-// unpacker. Every test spawns the packer on a fixture, runs the script of the output in node:vm (tests/pack-page.mjs)
-// and checks what a browser would see. They need terser on PATH: in the container they fail without it, on a host
-// they are skipped with a hint. K2 and K8 compare the payload with the GNU `gzip -9n` binary, which must be on PATH (same
-// rule). K8 also needs the reference build (`make ref-image`). The full boot is pack-boot.test.mjs.
+// The packer tools/pack.js (issue #38, spec 0055): `node tools/pack.js IMAGE DTB OUT` builds ONE raw xz stream of DTB then
+// image (RISC-V BCJ, then LZMA2: chain C1 of tests/pack-page.mjs), base64 of it, and a page whose single classic script holds
+// the minified modules (web/lzma.js among them), the template's glue and the unpacker. Every test spawns the packer on a
+// fixture, runs the script of the output in node:vm (tests/pack-page.mjs) and checks what a browser would see. They need
+// terser and xz 5.6 or later with --riscv on PATH: in the container they fail without them, on a host they are skipped with
+// a hint. K2 and K8 decode the payload with the real xz binary and compare its size with xz C1. K8 also needs the reference
+// build (`make ref-image`). The full boot is pack-boot.test.mjs.
 
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import zlib from 'node:zlib';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LABELS, REF_DTB, REF_IMAGE, REPO, needsBuild, needsTerser, openPage, pack, reportRows } from './pack-page.mjs';
+import { LABELS, REF_DTB, REF_IMAGE, REPO, fixtureF, needsBuild, needsTerser, openPage, pack, reportRows, unxz, xzC1 } from './pack-page.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'pack-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 
-function prng(seed) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const bytes = (n, next) => Uint8Array.from({ length: n }, () => next() * 256);
-
-// Fixture F: 100,003 bytes of seeded noise and repeated text (so gzip has something to find), and a 1,536-byte tree
-// holding the memory size word that machine() rewrites.
-function fixture() {
-  const next = prng(38), text = Buffer.from('one html file, one kernel, one shell; ');
-  const image = new Uint8Array(100003);
-  for (let at = 0; at < image.length; at += 1500) {
-    image.set(bytes(600, next), at);
-    for (let i = at + 600; i < Math.min(at + 1500, image.length); i++) image[i] = text[i % text.length];
-  }
-  const dtb = Buffer.from(bytes(1536, prng(1536)));
-  dtb.writeUInt32BE(0x03ffc000, 0x13c);
-  return { image, dtb: new Uint8Array(dtb) };
-}
-const F = fixture();
+const F = fixtureF();
 const inputs = (dir, image = F.image, dtb = F.dtb) => {
   writeFileSync(join(dir, 'Image'), image);
   writeFileSync(join(dir, 'dtb'), dtb);
@@ -60,19 +36,6 @@ const packF = () => packedF ??= (() => {
 // Payload: the one run of base64 characters of at least 1,000 (padding included, it may be dropped).
 const runs = (file) => file.toString('latin1').match(/[A-Za-z0-9+/]{1000,}={0,2}/g) ?? [];
 const decode = (b64) => Buffer.from(atob(b64), 'latin1');
-const level9 = (p) => zlib.gzipSync(p, { level: 9 });
-// The output of `gzip -9n` on p, or null (with a hint) when the binary is missing on a host; in the container it fails.
-const gzip9n = (p) => {
-  const r = spawnSync('gzip', ['-9n'], { input: p, maxBuffer: 64 << 20 });
-  if (r.error) {
-    const why = `gzip is not on PATH (${r.error.code}): the size comparison with \`gzip -9n\` needs GNU gzip`;
-    if (process.env.LHTML_IN_CONTAINER === '1') assert.fail(why);
-    process.stderr.write(`# skipped the gzip -9n comparison: ${why}\n`);
-    return null;
-  }
-  assert.equal(r.status, 0, `gzip -9n exited ${r.status}: ${r.stderr}`);
-  return r.stdout;
-};
 const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
 
 // K1 and K8: boot gets the two parts byte for byte, as real Uint8Arrays, once, and a machine built from them equals one
@@ -98,54 +61,24 @@ async function roundTrip(out, image, dtb) {
   } finally { page.close(); }
 }
 
-// `zlibCap`: also hold the payload to Node's zlib level 9. Only for data where GNU gzip is known to beat it (the
-// reference payload): on noisy fixtures zlib can win by a few hundred bytes and `gzip -9n` is the pinned size.
-function onePass(file, image, dtb, { zlibCap = false } = {}) {
+// The payload: one run of base64, a raw xz stream that real xz decodes (RISC-V BCJ, then LZMA2) to the DTB then the image, and
+// no larger than xz C1 of the same bytes.
+function onePass(file, image, dtb) {
   const found = runs(file);
   assert.equal(found.length, 1, `${found.length} runs of 1,000 or more base64 characters`);
-  const gz = decode(found[0]), p = Buffer.concat([dtb, image]);
-  assert.ok(zlib.gunzipSync(gz).equals(p), 'the payload does not gunzip to the DTB then the image');
-  assert.equal(gz.readUInt32LE(gz.length - 4), p.length, 'ISIZE: one member over the whole payload');
-  const ref = gzip9n(p);
-  if (ref) assert.ok(gz.length <= ref.length, `gzip ${gz.length} B is above the gzip -9n size ${ref.length} B`);
-  if (zlibCap) assert.ok(gz.length <= level9(p).length, `gzip ${gz.length} B is above the zlib level 9 size ${level9(p).length} B`);
-  return { gz, b64: found[0] };
+  const stream = decode(found[0]), p = Buffer.concat([dtb, image]);
+  assert.ok(unxz(stream, '--riscv', '--lzma2').equals(p), 'the payload does not decode, with xz --riscv --lzma2, to the DTB then the image');
+  const ref = xzC1(p);
+  assert.ok(stream.length <= ref.length, `xz ${stream.length} B is above the xz C1 size ${ref.length} B`);
+  return { xz: stream, b64: found[0] };
 }
 
 needsTerser('K1 the packed script calls boot once with the image and the DTB as Uint8Arrays, and a machine built from them equals one built from the originals', { timeout: 120000 }, async () => {
   await roundTrip(packF().out, F.image, F.dtb);
 });
 
-needsTerser('K2 the payload is one gzip member of the DTB then the image, no larger than gzip -9n, and the only base64 run', () => {
+needsTerser('K2 the payload is one raw xz stream of the DTB then the image, no larger than xz C1, and the only base64 run', { timeout: 120000 }, () => {
   onePass(packF().file, F.image, F.dtb);
-});
-
-// Fixture N: one 8,000-byte noise block copied 30 times with 30 random byte edits each, at random start offsets, behind
-// an all-zero tree (a noisy tree in front makes the two compressors tie or flips them). Long matches with small
-// differences are where GNU gzip -9n (13,348 B here, measured on Node 22) beats Node's bundled zlib level 9 (13,654 B),
-// which F's noise-and-text mix cannot show (there zlib is the smaller one).
-function nearRepeats() {
-  const next = prng(1), base = Buffer.from(bytes(8000, next)), parts = [];
-  for (let i = 0; i < 30; i++) {
-    const b = Buffer.from(base);
-    for (let k = 0; k < 30; k++) b[Math.floor(next() * b.length)] = next() * 256;
-    parts.push(b.subarray(Math.floor(next() * 200)));
-  }
-  return new Uint8Array(Buffer.concat(parts));
-}
-
-needsTerser('K2b on long near-repeat data the payload is no larger than gzip -9n', { timeout: 120000 }, () => {
-  const dir = mkdtempSync(join(work, 'n-')), image = nearRepeats(), dtb = Buffer.alloc(1536);
-  dtb.writeUInt32BE(0x03ffc000, 0x13c);
-  const [i, d] = inputs(dir, image, new Uint8Array(dtb));
-  const out = join(dir, 'linux.html');
-  const r = pack(REPO, i, d, out);
-  assert.equal(r.status, 0, `pack failed (${r.status}): ${r.stderr}`);
-  const found = runs(readFileSync(out));
-  assert.equal(found.length, 1);
-  const gz = decode(found[0]), p = Buffer.concat([dtb, image]), ref = gzip9n(p);
-  assert.ok(zlib.gunzipSync(gz).equals(p), 'the payload does not gunzip to the DTB then the image');
-  if (ref) assert.ok(gz.length <= ref.length, `gzip ${gz.length} B is above the gzip -9n size ${ref.length} B`);
 });
 
 needsTerser('K3 the report has every row once in order, adds up to the file size, and meets the design budgets', () => {
@@ -153,10 +86,10 @@ needsTerser('K3 the report has every row once in order, adds up to the file size
   const rows = reportRows(stdout);
   assert.deepStrictEqual(rows.map((r) => r[0]), LABELS, stdout);
   const r = Object.fromEntries(rows);
-  const { gz, b64 } = onePass(file, F.image, F.dtb);
+  const { xz, b64 } = onePass(file, F.image, F.dtb);
   assert.equal(r.image, 100003);
   assert.equal(r.dtb, 1536);
-  assert.equal(r.gzip, gz.length);
+  assert.equal(r.xz, xz.length);
   assert.equal(r.base64, b64.length);
   assert.equal(r.total, file.length);
   assert.equal(r.html + r.code + r.base64, r.total);
@@ -216,11 +149,6 @@ needsTerser('K5 the output is deterministic and does not depend on the line endi
   const bytesOf = (root, n) => readFileSync(join(root, n));
   assert.ok(bytesOf(lf, 'a.html').equals(bytesOf(lf, 'b.html')), 'two runs on one tree differ');
   assert.ok(bytesOf(lf, 'a.html').equals(bytesOf(crlf, 'c.html')), 'CRLF sources give other bytes than LF sources');
-  const [pay] = runs(bytesOf(lf, 'a.html'));
-  const gz = decode(pay);
-  assert.deepStrictEqual([...gz.subarray(0, 4)], [0x1f, 0x8b, 8, 0], 'magic, deflate and FLG 0 (no name, no extra, no comment)');
-  assert.deepStrictEqual([...gz.subarray(4, 8)], [0, 0, 0, 0], 'the gzip header carries a time');
-  assert.equal(gz[9], 3, `the gzip OS byte is ${gz[9]}, not 3 (Unix)`);
 });
 
 needsTerser('K6 a build that cannot succeed exits non-zero with a message, writes no OUT and leaves an existing OUT alone', { timeout: 120000 }, () => {
@@ -260,7 +188,7 @@ needsTerser('K6 a build that cannot succeed exits non-zero with a message, write
   fails('a missing IMAGE', missing, undefined, { inputFiles: [join(missing, 'no-such-image'), inputs(missing)[1]] });
 });
 
-needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments, equal RAM, one gzip pass no larger than gzip -9n or zlib level 9', { timeout: 300000 }, async (t) => {
+needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments, equal RAM, one xz stream no larger than xz C1, nothing for netcheck to find', { timeout: 300000 }, async (t) => {
   const image = new Uint8Array(readFileSync(REF_IMAGE)), dtb = new Uint8Array(readFileSync(REF_DTB));
   const out = join(mkdtempSync(join(work, 'ref-')), 'linux.html');
   const r = pack(REPO, REF_IMAGE, REF_DTB, out);
@@ -269,7 +197,7 @@ needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments,
   const rows = Object.fromEntries(reportRows(r.stdout));
   assert.equal(rows.dtb, 1536);
   assert.equal(rows.image, image.length);
-  onePass(readFileSync(out), image, dtb, { zlibCap: true });
+  onePass(readFileSync(out), image, dtb);
   const { netcheck } = await import('../tools/netcheck.js');
   assert.deepStrictEqual(netcheck(readFileSync(out, 'latin1')), [], 'the reference output has a netcheck finding');
   await roundTrip(out, image, dtb);
