@@ -185,7 +185,7 @@ The un-filter runs after LZMA2, in place, over the whole output O of length N (D
 | bound i + 8 < N | B3 pair at N-8 | |
 | bound i + 4 <= N | B3 JAL at N-6 | |
 | props byte ignored (lc/lp/pb fixed to C1) | L3(b) under C2 and C3; L5 under C3 | C1 cases |
-| pos_state relative to the chunk | L5 R1 under C3 (start not a multiple of 16) | L6 may also |
+| pos_state relative to the chunk | L4, L6 (an 0x80-0x9F continuation chunk carries the probabilities; L5 R1 cannot, a reset chunk only relabels contexts) | L6 may also |
 | range coder not re-initialized per chunk | L6, L5 R1 | |
 | state reset on every chunk (0x80 too) | L6 (a 0x80-0x9F chunk) | |
 | state reset ignored (0xA0+) | L5 R2 | |
