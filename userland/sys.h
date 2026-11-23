@@ -165,8 +165,16 @@ static inline long put(int fd, const char *s) { return write(fd, s, slen(s)); }
  * argv's NULL: argv + 4*(argc+1). Those go in a0, a1, a2, the first three
  * argument registers, and main's result (in a0) becomes exit's status.
  * No gp setup: every build uses -mno-relax, so no code addresses through gp.
- * No realigning sp to 16: both loaders already align it enough for ILP32.
- * jal reaches main PC-relatively, so it works wherever the program is loaded.
+ * No realigning sp to 16: both loaders already align it enough for ILP32
+ * (the flat loader's create_flat_tables rounds sp down to FLAT_STACK_ALIGN, at
+ * least 8 on RISC-V; docs/notes/m6.md records the sp probe on a real boot).
+ * main is called through its GOT entry (lga, then jalr), not with jal. The flat
+ * loader treats the start of the data segment as the GOT and relocates every
+ * word up to a -1 terminator; a program whose GOT is empty (all static, like
+ * hello) has no terminator there, so the loader relocates its string bytes and
+ * refuses it ("reloc outside program"). _start is in every program, so this
+ * gives each one a GOT entry, and one that does real work: a mis-relocated GOT
+ * crashes at the first call instead of later.
  * pushsection/popsection leave gcc's idea of the current section untouched. */
 #define SYS_STR(x) #x
 #define SYS_XSTR(x) SYS_STR(x)
@@ -178,7 +186,8 @@ __asm__(".pushsection .text\n"
         "  slli a2, a0, 2\n"
         "  add a2, a2, a1\n"
         "  addi a2, a2, 4\n"
-        "  jal main\n"
+        "  lga t1, main\n"
+        "  jalr t1\n"
         "  li a7, " SYS_XSTR(__NR_exit) "\n"
         "  ecall\n"
         ".popsection");
