@@ -253,6 +253,18 @@ gated("0051 AC3 script C: pipes, redirections, failed redirections and the last 
   assert.equal(statSync(join(w, 'f')).mode & 0o777, 0o644);
 });
 
+// The stage after a failed redirection restores fd 0 itself, so only a failure in the last stage of a line, with fd 0 already
+// moved by a redirection or by a pipe, shows whether the failed stage put it back: the shell reads the next line from fd 0.
+gated('0051 AC3 a redirection that fails in the last stage of a line, after fd 0 was moved onto a file or a pipe, still leaves the next line to be read from the script', needRun, () => {
+  const script = ['echo z > f', 'cat < f < nosuch-56', 'echo hi | cat < nosuch-56', 'echo after', ''];
+  assert.deepEqual(runSh(script.join('\n'), fresh()), {
+    status: 0,
+    signal: null,
+    stdout: 'after\n',
+    stderr: '# # nosuch-56: not found\n# nosuch-56: not found\n# # ',
+  });
+});
+
 const SCRIPT_D = [
   'echo x > f; cat < f | cat > g',
   "sh -c 'ls /proc/$PPID/fd' > p0",
