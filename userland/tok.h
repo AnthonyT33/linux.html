@@ -49,7 +49,7 @@ static int tok(char **sp, char **av, char **rv)
             if (c == '<' || c == '>') {
                 /* One literal holds all three: "<" at 0, ">>" at 2 ('>' - '<'),
                  * ">" at 3. */
-                char *op = "<\0>>" + c - '<';
+                char *op = "<\0>>" + (c - '<'); /* bracketed: literal + c would leave the array */
                 if (c == '>') {
                     if (s[1] == '>')
                         s++;
