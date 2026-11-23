@@ -49,6 +49,10 @@ CONFIG_TTY=y
 # and mouse drivers, HID and the dummy console: Image -236,264 B raw,
 # linux.html -153,078 B (measured in #61).
 # CONFIG_VT is not set
+# No input layer (keyboard, mouse, HID): no such device exists, and input comes
+# from the serial port. tinyconfig already leaves it off once VT is gone; named
+# so the check fails if a new option ever selects it again.
+# CONFIG_INPUT is not set
 # Our UART is 8250-style.
 CONFIG_SERIAL_8250=y
 # Kernel messages on ttyS0; also builds the uart8250 earlycon.

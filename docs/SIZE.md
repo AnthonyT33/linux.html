@@ -74,6 +74,7 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | 2026-11-23 | Baseline table (#59), see above | 0 |
 | 2026-11-23 | #61: the seven `RD_*` initramfs decompressors off (with their zlib, bzip2, LZMA, XZ, LZO, LZ4 and zstd libraries). linux.html 986,316 -> 910,652; Image raw 1,913,516 -> 1,807,020 (-106,496) | 75,664 |
 | 2026-11-23 | #61: `VT` off, which also drops `INPUT` (only VT selected it), serio, the PS/2 keyboard and mouse drivers, HID and the dummy console. linux.html 910,652 -> 757,574; Image raw 1,807,020 -> 1,570,756 (-236,264) | 153,078 |
+| 2026-11-23 | #61: `INPUT` off named in the fragment, so a new select cannot bring it back unnoticed. Same `.config` and Image size as the line above; linux.html 757,576 (+2: the banner's build host, see `docs/notes/m7.md`) | 0 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 
