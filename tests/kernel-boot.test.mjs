@@ -1,10 +1,12 @@
-// Our own kernel and tree run the packed initramfs's /init and our shell (issues #48, #52 to #55), in the Node runner's
+// Our own kernel and tree run the packed initramfs's /init and our shell (issues #48, #52 to #56), in the Node runner's
 // machine() and in the stage-1 page, and the two consoles show the same text. /init starts /bin/sh, which prompts with `# `;
-// the tests type fourteen commands at it, each only after the prompt before it has appeared: a builtin, a `;` list, a command that
+// the tests type nineteen commands at it, each only after the prompt before it has appeared: a builtin, a `;` list, a command that
 // does not exist, a nested shell that inherits the working directory, the nested shell's exit status, init's respawn of the shell
 // after `exit`, the new shell's own working directory, and then the tools: mkdir, ls over two directories, rm of /init (the one
 // regular file the guest has besides the tools), a failing rm that names both operands, cat reading the console until Ctrl-D, and
-// dmesg, whose text is the boot log and so is checked by shape, not compared as a string. The Node boot pushes the bytes the
+// dmesg, whose text is the boot log and so is checked by shape, not compared as a string; last the pipes and redirections: a
+// builtin into cat, a file written and read back, an append read through a three-stage pipeline, a redirected ls, and a
+// redirection that fails to open. A leaked pipe end would show here as a prompt that never comes. The Node boot pushes the bytes the
 // page's send() queues (Enter is CR, Ctrl-D is 4), the page boot presses the keys through its keydown handler. Opt-in:
 // KERNEL_BOOT=1 (each boot is about 30 s, and make test never builds a kernel). With it set, a missing build/kernel/Image or
 // build/kernel/initramfs.cpio fails with the hint `make kernel`, a missing build/userland/<name>.flt (init, sh or a tool) with
@@ -66,6 +68,11 @@ const SESSION = [
   ['rm /init /tmp/d', 'rm /init /tmp/d\n/init: failed\n/tmp/d: failed\n[exit 1]\n# '],
   ['cat', 'cat\nhi\nhi\n# ', ['h', 'i', 'Enter', CTRL_D]],
   ['dmesg', assertDmesgText],
+  ['echo hi | cat', 'echo hi | cat\nhi\n# '],
+  ['echo x > /tmp/f; cat < /tmp/f', 'echo x > /tmp/f; cat < /tmp/f\nx\n# '],
+  ['echo y >> /tmp/f; cat /tmp/f | cat | cat', 'echo y >> /tmp/f; cat /tmp/f | cat | cat\nx\ny\n# '],
+  ['ls /dev > /tmp/l; cat /tmp/l', 'ls /dev > /tmp/l; cat /tmp/l\nconsole\n# '],
+  ['cat < /tmp/nosuch | cat', 'cat < /tmp/nosuch | cat\n/tmp/nosuch: not found\n# '],
 ];
 const bytesOf = (cmd, more = []) => Buffer.from(`${cmd}\r${more.map((k) => (k === 'Enter' ? '\r' : k === CTRL_D ? '\x04' : k)).join('')}`, 'latin1');
 const keyOf = (key) => ({ key: 'x', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...(typeof key === 'string' ? { key } : key) });
@@ -160,7 +167,7 @@ gate('the whole initramfs archive is stored uncompressed inside the kernel Image
   assert.ok(at >= 0, 'the archive bytes do not occur in build/kernel/Image');
 });
 
-gate('the Node runner boots our kernel and tree to our shell and runs fourteen typed commands: every log marker in order, each command prints its text and the next prompt, dmesg prints the boot log, and there is no panic', (t) => {
+gate('the Node runner boots our kernel and tree to our shell and runs nineteen typed commands: every log marker in order, each command prints its text and the next prompt, dmesg prints the boot log, and there is no panic', (t) => {
   needInputs();
   const out = [];
   const m = machine(new Uint8Array(readFileSync(IMAGE)), new Uint8Array(readFileSync(DTB)), (b) => out.push(b));
@@ -195,7 +202,7 @@ gate('the Node runner boots our kernel and tree to our shell and runs fourteen t
   assert.strictEqual(m.stopped, 0);
 });
 
-gatePage('the packed page boots our kernel and tree to our shell, runs the fourteen commands typed through its keydown handler, and F8 shows the boot timeline on it', async (t) => {
+gatePage('the packed page boots our kernel and tree to our shell, runs the nineteen commands typed through its keydown handler, and F8 shows the boot timeline on it', async (t) => {
   needInputs();
   const dir = mkdtempSync(join(tmpdir(), 'kernel-boot-'));
   const outFile = join(dir, 'linux.html');
