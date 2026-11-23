@@ -1,6 +1,7 @@
-// Shared by pack.test.mjs and pack-boot.test.mjs (issue #38), not a test (its name is not matched by `node --test`):
-// the gate for tests that need terser (and the reference build), `pack()` that spawns tools/pack.js, the report
-// parsers, and `openPage()` that runs the script of a packed file in node:vm against a stub document.
+// Shared by the pack tests, size-report.test.mjs and lzma.test.mjs (issue #38), not a test (its name is not matched by
+// `node --test`): the gates for tests that need terser, xz and the reference build, `pack()` that spawns tools/pack.js,
+// the report parsers, the xz helpers with C1 (the report's definition of "compressed"), the shared fixture F, and
+// `openPage()` that runs the script of a packed file in node:vm against a stub document.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,12 +17,15 @@ export const REF_IMAGE = join(REPO, 'build', 'ref', 'Image');
 export const REF_DTB = join(REPO, 'build', 'dts', 'ref.dtb');
 
 const hasTerser = spawnSync('terser', ['--version'], { shell: true, stdio: 'ignore' }).status === 0;
+// The --riscv filter arrived in xz 5.6 and shows in --long-help only (memory proc-20261121-xz-riscv-long-help).
+const hasXz = (() => { const r = spawnSync('xz', ['--long-help'], { encoding: 'utf8' }); return r.status === 0 && /--riscv/.test(r.stdout); })();
 
 // Same rule as riscv-tests and node-boot: runs, fails in the container (every container run sets LHTML_IN_CONTAINER=1),
-// or is skipped on a host, each time with a hint.
-function gate(refBuild) {
+// or is skipped on a host, each time with a hint. The packer runs terser and xz, so `needsTerser` and `needsBuild` want both.
+function gate({ terser = false, xz: wantXz = false, refBuild = false }) {
   const missing = [];
-  if (!hasTerser) missing.push('terser is not on PATH: run in the container (make test)');
+  if (terser && !hasTerser) missing.push('terser is not on PATH: run in the container (make test)');
+  if (wantXz && !hasXz) missing.push('xz 5.6 or later with --riscv is not on PATH: run in the container (make test)');
   const files = refBuild ? [REF_IMAGE, REF_DTB].filter((f) => !existsSync(f)) : [];
   if (files.length) missing.push(`${files.join(' and ')} missing: run \`make ref-image\` to fetch them`);
   const reason = missing.join('; ');
@@ -31,8 +35,48 @@ function gate(refBuild) {
     test(name, { ...opts, skip: reason }, fn);
   };
 }
-export const needsTerser = gate(false);
-export const needsBuild = gate(true);
+export const needsXz = gate({ xz: true });
+export const needsXzBuild = gate({ xz: true, refBuild: true });
+export const needsTerser = gate({ terser: true, xz: true });
+export const needsBuild = gate({ terser: true, xz: true, refBuild: true });
+
+// C1: the one raw filter chain of the payload, as pack.js passes it to xz (RISC-V BCJ, then LZMA2 with lc 0, lp 2, pb 2).
+// Only a re-tuned chain (spec 0055, G3) changes this list.
+export const C1 = ['--format=raw', '--riscv', '--lzma2=preset=9e,lc=0,lp=2,pb=2'];
+
+// The output of xz with `args` over `input`, as a Buffer.
+export function xz(args, input) {
+  const r = spawnSync('xz', args, { input, maxBuffer: 256 << 20 });
+  assert.equal(r.status, 0, `xz ${args.join(' ')} exited ${r.status}: ${r.stderr}`);
+  return r.stdout;
+}
+export const xzC1 = (p) => xz(C1, p);
+// The bytes xz decodes `stream` to under the filters in `filters` (for example '--riscv', '--lzma2').
+export const unxz = (stream, ...filters) => xz(['-dc', '--format=raw', ...filters], stream);
+
+export function prng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export const bytes = (n, next) => Uint8Array.from({ length: n }, () => next() * 256);
+
+// Fixture F: 100,003 bytes of seeded noise and repeated text (so a compressor has something to find), and a 1,536-byte tree
+// holding the memory size word that machine() rewrites.
+export function fixtureF() {
+  const next = prng(38), text = Buffer.from('one html file, one kernel, one shell; ');
+  const image = new Uint8Array(100003);
+  for (let at = 0; at < image.length; at += 1500) {
+    image.set(bytes(600, next), at);
+    for (let i = at + 600; i < Math.min(at + 1500, image.length); i++) image[i] = text[i % text.length];
+  }
+  const dtb = Buffer.from(bytes(1536, prng(1536)));
+  dtb.writeUInt32BE(0x03ffc000, 0x13c);
+  return { image, dtb: new Uint8Array(dtb) };
+}
 
 // node <root>/tools/pack.js IMAGE DTB OUT, from a directory that is not the repo, so nothing depends on the cwd.
 export function pack(root, image, dtb, out) {
@@ -40,7 +84,7 @@ export function pack(root, image, dtb, out) {
     { encoding: 'utf8', cwd: tmpdir(), maxBuffer: 64 << 20, timeout: 300000 });
 }
 
-export const LABELS = ['image', 'dtb', 'gzip', 'base64', 'code', 'emulator', 'inspector', 'html', 'total', 'cap margin', '1e6 margin'];
+export const LABELS = ['image', 'dtb', 'xz', 'base64', 'code', 'emulator', 'inspector', 'html', 'total', 'cap margin', '1e6 margin'];
 
 // The report lines of stdout, as [label, number] pairs in the order printed.
 export function reportRows(stdout) {
@@ -88,10 +132,11 @@ const stubDocument = () => {
   return { pre, document: { body: { firstChild: pre, firstElementChild: pre, children: [pre] }, querySelector: () => pre, getElementsByTagName: () => [pre] } };
 };
 
-// Runs the script of the packed file `outFile` in a vm context that offers what a browser page has and nothing more:
-// a document with one pre, atob, Blob, Response, DecompressionStream, a fake clock and a one-callback scheduler. There
-// is no fetch, XMLHttpRequest or WebSocket. Uint8Array is the host's, so streams and arrays share one realm and a decode
-// cannot hang on a mismatch. With `boot`, the page's own `boot =` assignment is a silent no-op and the spy is called.
+// Runs the script of the packed file `outFile` in a vm context that offers what the page needs and nothing more:
+// a document with one pre, atob and Uint8Array, a fake clock and a one-callback scheduler. There is no Blob, Response,
+// DecompressionStream, fetch, XMLHttpRequest or WebSocket, so a page that still decompresses with the browser's streams
+// fails to load. Uint8Array is the host's, so arrays share one realm. With `boot`, the page's own `boot =` assignment
+// is a silent no-op and the spy is called.
 // The clock advances 1 ms per Date.now() call plus every slept delay.
 export function openPage(outFile, { boot } = {}) {
   const text = readFileSync(outFile, 'latin1');
@@ -100,7 +145,7 @@ export function openPage(outFile, { boot } = {}) {
   let slept = 0, ticks = 0, ids = 0;
   const page = { pre, live: null, ctx: null, loadError: null, rejected: null };
   const sandbox = {
-    document, atob, Blob, Response, DecompressionStream, Uint8Array,
+    document, atob, Uint8Array,
     Date: { now: () => slept + ++ticks },
     setTimeout(fn, ms) {
       assert.ok(!page.live, 'setTimeout was called while an earlier callback is still pending');
