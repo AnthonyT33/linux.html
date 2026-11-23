@@ -230,5 +230,5 @@ gatePage('the packed page boots our kernel and tree to our shell, runs the eight
 gate('the page shows the same text as the Node log rendered by term(), both taken at the last prompt', () => {
   assert.notStrictEqual(nodeBytes, null, 'the Node boot test above did not finish, so there is no log to compare');
   assert.notStrictEqual(pageText, null, 'the page boot test above did not finish, so there is no page text to compare');
-  assert.strictEqual(pageText, term()(nodeBytes));
+  assert.strictEqual(pageText, term()(nodeBytes).join('\n'));
 });
