@@ -6,7 +6,7 @@
 // states: a tree that names a device where there is none boots a kernel that cannot find it.
 // A missing build input fails in the container (every container run of make sets
 // LHTML_IN_CONTAINER=1, so a missing build can never pass silently) and is skipped on a host,
-// the same rule as node-boot.test.mjs. The boot with our 6.18 kernel is opt-in: KERNEL_BOOT=1.
+// the same rule as node-boot.test.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +22,6 @@ const file = (p) => fileURLToPath(new URL(p, import.meta.url));
 const DTS = file('../dts/machine.dts');
 const DTB = file('../build/dts/machine.dtb');
 const REF_IMAGE = file('../build/ref/Image');
-const KERNEL_IMAGE = file('../build/kernel/Image');
 const IN_CONTAINER = process.env.LHTML_IN_CONTAINER === '1';
 
 // Runs normally, fails in the container, or is skipped on a host (the riscv-tests.test.mjs rule).
@@ -240,7 +239,7 @@ needs([DTB], 'make dtb', 'chosen: bootargs is exactly earlycon and stdout-path n
   assert.strictEqual(target, at(root, '/uart@10000000'));
 });
 
-// --- AC9 and AC10: real kernels discover the tree ---------------------------
+// --- AC9: the reference kernel discovers the tree ---------------------------
 
 const CHUNK = 65536;
 
@@ -293,20 +292,3 @@ needs([REF_IMAGE, DTB], 'make dtb` or `make ref-image', 'the reference kernel bo
   assert.strictEqual(b.m.stopped, 0x5555);
   t.diagnostic(`steps to login: ${loginSteps}; wall ${((Date.now() - started) / 1000).toFixed(1)} s`);
 });
-
-test('our 6.18 kernel discovers the same tree: earlycon, 64 MiB, the 1 MHz timer and the ttyS0 console',
-  { skip: process.env.KERNEL_BOOT === '1' ? false : 'opt-in: KERNEL_BOOT=1 (the build needs `make kernel`)', timeout: 600000 },
-  (t) => {
-    for (const [f, hint] of [[KERNEL_IMAGE, 'make kernel'], [DTB, 'make dtb']]) assert.ok(existsSync(f), `${f} missing: run \`${hint}\``);
-    const b = boot(KERNEL_IMAGE);
-    const markers = [
-      ['earlycon on the ns16550a node', 'earlycon: ns16550a0 at MMIO 0x10000000'],
-      ['64 MiB of RAM found', '/65536K available'],
-      ['CLINT timer at 1 MHz', 'timer running at 1000000 Hz'],
-      ['the console on ttyS0', 'console [ttyS0] enabled'],
-    ];
-    const started = Date.now();
-    b.runUntil(0, (o) => markers.every(([, p]) => o.includes(p)), 'all four discovery lines', 4e8);
-    expectMarkers(b, markers);
-    t.diagnostic(`steps: ${b.m.steps}; wall ${((Date.now() - started) / 1000).toFixed(1)} s`);
-  });

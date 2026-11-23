@@ -519,7 +519,7 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
            'CONFIG_PHYS_RAM_BASE_FIXED=y' 'CONFIG_PHYS_RAM_BASE=0x80000000' 'CONFIG_CLINT_TIMER=y' \
            'CONFIG_PRINTK=y' 'CONFIG_TTY=y' 'CONFIG_SERIAL_8250=y' 'CONFIG_SERIAL_8250_CONSOLE=y' \
            'CONFIG_SERIAL_OF_PLATFORM=y' 'CONFIG_SERIAL_EARLYCON=y' 'CONFIG_BLK_DEV_INITRD=y' \
-           'CONFIG_BINFMT_FLAT=y'; do
+           'CONFIG_BINFMT_FLAT=y' 'CONFIG_RISCV_ISA_FALLBACK=y'; do
     need "config has $l" hasline "$RT/r/build/kernel/config" "$l"
   done
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"

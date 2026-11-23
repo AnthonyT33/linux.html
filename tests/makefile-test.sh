@@ -47,28 +47,44 @@ grep -q 'steps to login:' "$T/test" && ok "make test ran the boot test (its diag
 cmp -s docs/notes/ref-machine.dts "$T/ref-machine.dts" && ok "make test leaves docs/notes/ref-machine.dts byte-identical" || bad "make test leaves docs/notes/ref-machine.dts byte-identical"
 
 # --- make builds linux.html at any size; make size fails above the cap ----------
-# The inputs are the reference inputs the block above left in build/. The report is pack.js's `label: N` lines.
+# The inputs are the reference inputs the block above left in build/, named explicitly: the defaults are our own kernel and tree
+# since Milestone 5, and this block's expectations (over the cap, a total equal to the file) are those of the reference image.
+# The report is pack.js's `label: N` lines.
+REFIN="KERNEL=build/ref/Image DTB=build/dts/ref.dtb"
 total_of() { sed -n 's/^total: \([0-9][0-9]*\)$/\1/p' "$1"; }
-inside > "$T/make1" 2>&1 && ok "make exits 0 although linux.html is over the cap" || bad "make exits 0 although linux.html is over the cap"
+inside $REFIN > "$T/make1" 2>&1 && ok "make exits 0 although linux.html is over the cap" || bad "make exits 0 although linux.html is over the cap"
 grep -qi 'not yet implemented' "$T/make1" && bad "make no longer says not yet implemented"
 [ -f linux.html ] && ok "make writes linux.html" || bad "make writes linux.html"
 [ -f linux.html ] && [ "$(total_of "$T/make1")" = "$(wc -c < linux.html | tr -d ' ')" ] && ok "make prints a total equal to the size of linux.html" || bad "make prints a total equal to the size of linux.html (printed '$(total_of "$T/make1")')"
 cp linux.html "$T/first.html" 2>/dev/null
-inside > /dev/null 2>&1
+inside $REFIN > /dev/null 2>&1
 cmp -s linux.html "$T/first.html" && ok "a second make gives the same bytes" || bad "a second make gives the same bytes"
 for t in all size; do
   line="$(grep -E "^ *$t +[A-Za-z]" "$T/help")"
   { [ -n "$line" ] && ! echo "$line" | grep -qi 'not yet implemented'; } && ok "help describes $t without 'not yet implemented'" || bad "help describes $t without 'not yet implemented' (got: $line)"
 done
 
-if inside size > "$T/size1" 2>&1; then bad "make size exits non-zero while linux.html is over the cap"
+if inside size $REFIN > "$T/size1" 2>&1; then bad "make size exits non-zero while linux.html is over the cap"
 else ok "make size exits non-zero while linux.html is over the cap"; fi
 grep -Eq '^cap margin: -[0-9]+$' "$T/size1" && ok "make size prints a negative cap margin for the reference image" || bad "make size prints a negative cap margin for the reference image"
 
 head -c 4096 /dev/zero > "$T/kernel4k"
-if inside size KERNEL="$T/kernel4k" > "$T/size2" 2>&1; then ok "make size KERNEL=<4,096-byte file> exits 0"
+if inside size KERNEL="$T/kernel4k" DTB=build/dts/ref.dtb > "$T/size2" 2>&1; then ok "make size KERNEL=<4,096-byte file> exits 0"
 else bad "make size KERNEL=<4,096-byte file> exits 0"; fi
 grep -q '^image: 4096$' "$T/size2" && grep -Eq '^cap margin: [0-9]+$' "$T/size2" && ok "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin" || bad "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin"
+
+# --- the defaults are our kernel and tree -------------------------------------------
+# This runs before the clean block, which deletes build/kernel/. Without a built kernel it is skipped, which counts as neither.
+if [ -f build/kernel/Image ]; then
+  inside size > "$T/size3" 2>&1; rc=$?
+  { [ "$rc" -eq 0 ] && grep -Eq '^cap margin: [0-9]+$' "$T/size3"; } && ok "make size with the defaults exits 0 and prints a non-negative cap margin" || bad "make size with the defaults exits 0 and prints a non-negative cap margin (exit $rc)"
+  want_image="$(wc -c < build/kernel/Image | tr -d ' ')"
+  want_dtb="$(wc -c < build/dts/machine.dtb 2>/dev/null | tr -d ' ')"
+  { [ -n "$want_dtb" ] && grep -qx "image: $want_image" "$T/size3" && grep -qx "dtb: $want_dtb" "$T/size3"; } && ok "make size with the defaults packs build/kernel/Image and build/dts/machine.dtb" || bad "make size with the defaults packs build/kernel/Image ($want_image bytes) and build/dts/machine.dtb ($want_dtb bytes) (got: $(grep -E '^(image|dtb):' "$T/size3" | tr '
+' ' '))"
+else
+  echo "SKIP make size with build/kernel/Image (run make kernel)"
+fi
 
 # --- clean removes build outputs, and only those ------------------------------
 mkdir -p build && : > build/x && : > linux.html
@@ -136,6 +152,19 @@ log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools"*"dtc"*"dts/machine.dts"*) ok "host dtb: runs dtc on dts/machine.dts in the image";; *) bad "host dtb: runs dtc on dts/machine.dts in the image (got: $log)";; esac
 runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
 case "$log" in *" -it "*) bad "host dtb: is not interactive (got: $log)";; *) [ "$runs" = 1 ] && ok "host dtb: one non-interactive container run" || bad "host dtb: one non-interactive container run (runs: '$runs')";; esac
+
+# make with no overrides compiles our tree, then packs our kernel and tree: no reference fetch, no kernel build.
+rm -f "$T/docker.log"
+onhost > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+dtc_line="$(grep -n 'dts/machine.dts' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+pack_line="$(grep -n 'node tools/pack.js build/kernel/Image build/dts/machine.dtb linux.html' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+{ [ -n "$dtc_line" ] && [ -n "$pack_line" ] && [ "$dtc_line" -lt "$pack_line" ]; } && ok "host make: dtc on dts/machine.dts, then pack.js on build/kernel/Image and build/dts/machine.dtb" || bad "host make: dtc on dts/machine.dts, then pack.js on build/kernel/Image and build/dts/machine.dtb (dtc line '$dtc_line', pack line '$pack_line', log: $log)"
+{ [ -n "$log" ] && ! grep -q 'tools/ref-image.sh' "$T/docker.log" && ! grep -q 'kernel/build.sh' "$T/docker.log"; } && ok "host make: runs neither tools/ref-image.sh nor kernel/build.sh" || bad "host make: runs neither tools/ref-image.sh nor kernel/build.sh (log: $log)"
+
+# `all` needs a built kernel and says how to get it.
+line="$(grep -E "^ *all +[A-Za-z]" "$T/help")"
+case "$line" in *"make kernel"*) ok "help: the all line names make kernel";; *) bad "help: the all line names make kernel (got: $line)";; esac
 
 # make test never builds a kernel: the default suite stays fast.
 rm -f "$T/docker.log"
