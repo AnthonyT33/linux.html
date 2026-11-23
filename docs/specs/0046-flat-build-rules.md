@@ -78,7 +78,7 @@ There is no persistent data, access control, audit trail or multi-row operation.
     - Read the big-endian header words: data_start at byte 12, data_end at 16, bss_end at 20 (bytes 0 to 8 are magic and rev, 8 is the entry).
     - Let p = data_start, and read the little-endian words w0 at p and w1 at p+4.
     - If both are 0xffffffff, p += 16. Otherwise, if only w0 is, p += 8. This is `skip_got_header`.
-    - Then read little-endian words from p. Stop with success at 0xffffffff. Every non-zero word before it must be ≤ bss_end (`calc_reloc`'s limit: text_len = data_start, plus data and bss). The terminator must come before data_end.
+    - Then read little-endian words from p. Stop with success at 0xffffffff. Every non-zero word before it must be ≤ bss_end - 64 (`calc_reloc`'s limit: the kernel drops the 64-byte header from text_len first, so the limit is bss_end - 64). The terminator must come before data_end.
     - On failure, exit non-zero with `flatcc.sh: <out>: GOT ...` on stderr.
     - GNU `od` with `--endian` is in the image.
 - Comments say why for each new flag and for G, citing F1.
@@ -217,7 +217,7 @@ Also, `flthdr -p hello.flt` exits 0, and its output has `Stack Size:` with `0x20
 | `-Os` dropped from CFLAGS | none (reviewer R2) | all |
 
 **Reviewer checks.**
-- **R1.** G matches `skip_got_header` and `calc_reloc` as written above: the 16 B and 8 B skip, the terminator before data_end, and the limit bss_end.
+- **R1.** G matches `skip_got_header` and `calc_reloc` as written above: the 16 B and 8 B skip, the terminator before data_end, and the limit bss_end - 64. A rejected output file is deleted. Word 0 is range-checked even when there is no header to skip.
 - **R2.** `CFLAGS` has `-Os`, with a why-comment pointing at 0045's vfork note.
 - **R3.** B includes `-mabi=ilp32` and `-mno-relax`, and each new flag has a why-comment.
 - **R4.** flatcc.sh stays under 500 lines. No Makefile variable or env var exists beyond `FLATCC_ELF`.
