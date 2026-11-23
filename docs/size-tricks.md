@@ -208,3 +208,8 @@ Costs: the build needs terser and GNU gzip in the image; the packer fails loudly
 ## Build and image
 
 Entries for the kernel, compression and packing go in [SIZE.md](SIZE.md) as they land; the format here is the same: what, where, bytes saved, cost.
+
+### Shell (#54)
+- End main with `exit(0)` instead of `return 0`: main then needs no epilogue (-52 B).
+- Tried and not smaller: forcing helpers out of line (+28 B), ternary separator in echo (+32 B), three writes for `[exit N]` (+8 B), `noreturn` on main (0 B).
+- Under `-mno-relax` each call is 8 B, so about 20 B per `put`; code size is dominated by call sites.

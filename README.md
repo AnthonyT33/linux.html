@@ -8,7 +8,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 ## Status
 
-Milestone 5 of 8 ("our own kernel") is done and awaiting review.
+Milestone 6 of 8 ("our own init and shell") is in progress; milestone 5 is done and merged.
 
 | Milestone | State |
 |---|---|
@@ -16,8 +16,8 @@ Milestone 5 of 8 ("our own kernel") is done and awaiting review.
 | 2. CPU: RV32IMA instructions, CSRs, traps, CLINT timer, UART, power-off | done |
 | 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
 | 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
-| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done (awaiting review) |
-| 6. Our own `init` and shell | not started |
+| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done |
+| 6. Our own `init` and shell | in progress (init and shell work; tools and pipes to do) |
 | 7. Size work to fit and shrink | not started |
 | 8. Publish | not started |
 

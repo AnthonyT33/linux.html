@@ -12,8 +12,8 @@
  * (ICRNL) before read returns the line.
  *
  * The line is cut at LINE-1 bytes: a longer line is read as 1023-byte pieces,
- * each run as a line of its own. End of input (Ctrl-D on the console) or a
- * read error exits 0, dropping a partial line, and init starts a new shell.
+ * each run as a line of its own. End of input (a pipe closing, or Ctrl-D at the start
+ * of a line on the console) or a read error exits 0, dropping a partial line, and init starts a new shell.
  * Every buffer is static and sized so that no typed line can overrun it.
  *
  * Status: the child's exit status 127 means "not found" (its execve failed),
