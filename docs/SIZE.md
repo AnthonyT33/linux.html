@@ -80,6 +80,8 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | 2026-11-23 | #61: `RISCV_EFFICIENT_UNALIGNED_ACCESS` instead of the default `RISCV_PROBE_UNALIGNED_ACCESS` (no misaligned-access trap emulation or boot-time probe; no `-mstrict-align`). linux.html 747,592 -> 745,227; Image raw 1,562,432 -> 1,554,240 (-8,192) | 2,365 |
 | 2026-11-23 | #61: `LOG_BUF_SHIFT=12` (printk ring 4 KiB instead of 128 KiB; its zero-filled record arrays shrink). linux.html 745,227 -> 743,484; Image raw 1,554,240 -> 1,157,440 (-396,800) | 1,743 |
 | 2026-11-23 | #61: `INITRAMFS_PRESERVE_MTIME` off (unpacked files no longer take the archive's mtime, which is 0 anyway). Measured with a fixed container hostname, so no build-host noise: linux.html 743,483 -> 743,166; Image raw unchanged at 1,157,440 (non-zero bytes -522); archive byte-identical | 317 |
+| 2026-11-23 | #64 (spec 0055): the payload is raw xz (RISC-V filter, LZMA2 lc0 lp2 pb2) decoded by our own 1,948 B `web/lzma.js`, in place of gzip and `DecompressionStream`. linux.html 743,460 -> 539,460 (xz 397,307 B; base64 529,743 B) | 204,000 |
+| 2026-11-23 | #65 (spec 0056): payload as bytes in a windows-1252 page (`<meta charset=l1>`), not base64. Escapes cost 3,145 B (0.79%); the decoder is 192 B. linux.html 539,460 -> 410,297. **Under 524,288 (512 KiB) by 113,991 B**; `make size CAP=524288` passes | 129,163 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 
