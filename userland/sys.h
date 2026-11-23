@@ -43,8 +43,9 @@
 #define AT_FDCWD -100
 
 /* openat's and pipe2's flags, from include/uapi/asm-generic/fcntl.h (RISC-V has
- * no override). O_RDONLY is 0, so it needs no name. */
-#define O_WRONLY 01
+ * no override). O_RDONLY is 0, so it needs no name. O_WRONLY is spelled 1, as in
+ * tests/sys-check.c, which defines its own: identical text redefines silently. */
+#define O_WRONLY 1
 #define O_CREAT 0100
 #define O_TRUNC 01000
 #define O_APPEND 02000
