@@ -1,17 +1,17 @@
 // The size table that tools/pack.js prints after its eleven `label: N` lines (issue #59, spec 0053): one row per component with
 // raw, compressed-alone and in-file bytes against the budget. Every test packs a fixture in a fresh temp directory and reads
-// stdout; the expected numbers are computed here from GNU `gzip -9n` and the fixture's own bytes, never from pack.js. They need
-// terser on PATH (the gate of pack-page.mjs) and GNU gzip: in the container they fail without them, on a host they are skipped.
+// stdout; the expected numbers are computed here from the real `xz` run with chain C1 (tests/pack-page.mjs) and the fixture's
+// own bytes, never from pack.js. They need terser and xz on PATH (the gate of pack-page.mjs): in the container they fail
+// without them, on a host they are skipped.
 // The fixtures: FA is a 100,003-byte image with an archive A at offset 30,000 and A written as `initramfs.cpio` next to it, FN
 // is the same image with no sibling file, FS the same image with a sibling of noise that does not occur in it.
 
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HEADER, LABELS, REPO, ROWS, SEPARATOR, needsTerser, pack, reportRows, reportTable } from './pack-page.mjs';
+import { HEADER, LABELS, REPO, ROWS, SEPARATOR, needsTerser, pack, reportRows, reportTable, xzC1 } from './pack-page.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'size-report-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -39,23 +39,18 @@ function fixtureF() {
   return { image, dtb };
 }
 
-// A is a 2,000-byte copy of the image bytes at 10,000 (within deflate's 32 KiB window of where A goes, so it costs almost
+// A is a 2,000-byte copy of the image bytes at 10,000 (a match well inside the dictionary of where A goes, so it costs almost
 // nothing inside the Image's stream but about its full size alone) and 500 fresh noise bytes that make A unique. The noise seed
 // is the one for which rounding the three shares one by one misses the payload length by 1 (see preconditions()).
 const AT = 30000;
 const { image: base, dtb: DTB } = fixtureF();
-const A = Buffer.concat([base.subarray(10000, 12000), Buffer.from(bytes(500, prng(1)))]);
+const A = Buffer.concat([base.subarray(10000, 12000), Buffer.from(bytes(500, prng(3)))]);
 const IMAGE = Buffer.from(base);
 A.copy(IMAGE, AT);
 const CUT = Buffer.concat([IMAGE.subarray(0, AT), IMAGE.subarray(AT + A.length)]);
 const NOISE = Buffer.from(bytes(2500, prng(2500)));
 
-const gz = (p) => {
-  const r = spawnSync('gzip', ['-9n'], { input: p, maxBuffer: 64 << 20 });
-  if (r.error) assert.fail(`gzip is not on PATH (${r.error.code}): the expected sizes come from GNU gzip -9n`);
-  assert.equal(r.status, 0, `gzip -9n exited ${r.status}: ${r.stderr}`);
-  return r.stdout.length;
-};
+const xzLen = (p) => xzC1(p).length;
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 
 const packs = {};
@@ -69,7 +64,7 @@ function packed(name, sibling) {
     assert.equal(r.status, 0, `pack failed (${r.status}): ${r.stderr}`);
     const rows = reportRows(r.stdout), t = reportTable(r.stdout);
     assert.equal(t.header, HEADER, `no table header in the report:\n${r.stdout}`);
-    const row = Object.fromEntries(t.rows.map((x) => [x.name, { raw: x.v[0], gz: x.v[1], file: x.v[2], budget: x.v[3], margin: x.v[4] }]));
+    const row = Object.fromEntries(t.rows.map((x) => [x.name, { raw: x.v[0], alone: x.v[1], file: x.v[2], budget: x.v[3], margin: x.v[4] }]));
     return { out, stdout: r.stdout, file: readFileSync(out), rows, line: Object.fromEntries(rows), table: t, row };
   })();
 }
@@ -79,8 +74,8 @@ const FS = () => (assert.equal(IMAGE.indexOf(NOISE), -1, 'the stray sibling occu
 
 // The test's own attribution inputs for an image that holds the archive A (spec: marginal cost inside the one stream).
 function shares(p) {
-  const G = p.line.gzip, B = p.line.base64, whole = gz(IMAGE), cut = gz(CUT);
-  assert.equal(G, gz(Buffer.concat([DTB, IMAGE])), 'the gzip line is the size of gzip -9n over the DTB then the image');
+  const G = p.line.xz, B = p.line.base64, whole = xzLen(IMAGE), cut = xzLen(CUT);
+  assert.equal(G, xzLen(Buffer.concat([DTB, IMAGE])), 'the xz line is the size of xz C1 over the DTB then the image');
   return { G, B, whole, cut, d: G - whole, u: whole - cut };
 }
 
@@ -91,8 +86,8 @@ function preconditions({ G, B, d, u, cut }) {
   assert.equal(IMAGE.indexOf(A), AT);
   assert.equal(IMAGE.indexOf(A, AT + 1), -1, 'A occurs a second time');
   assert.equal(IMAGE.length, 100003);
-  assert.ok(gz(A) - u > 500, `gz(A) ${gz(A)} - u ${u} is not above 500`);
-  assert.notEqual(gz(DTB), d, 'gz(DTB) equals d');
+  assert.ok(xzLen(A) - u > 500, `xz(A) ${xzLen(A)} - u ${u} is not above 500`);
+  assert.notEqual(xzLen(DTB), d, 'xz(DTB) equals d');
 }
 
 needsTerser('R1 the report keeps its eleven label lines first, then the table header, separator and the seven rows in order', { timeout: 120000 }, () => {
@@ -130,17 +125,17 @@ needsTerser('R3 the payload is split marginally: dtb and programs by what the st
 needsTerser('R4 raw and compressed-alone: kernel without the archive, the archive, the tree, the two JavaScript parts, and no figure for the remainder row', () => {
   const r = FA().row;
   assert.equal(r.kernel.raw, 100003 - A.length);
-  assert.equal(r.kernel.gz, gz(CUT));
+  assert.equal(r.kernel.alone, xzLen(CUT));
   assert.equal(r['user programs'].raw, A.length);
-  assert.equal(r['user programs'].gz, gz(A));
+  assert.equal(r['user programs'].alone, xzLen(A));
   assert.equal(r.dtb.raw, 1536);
-  assert.equal(r.dtb.gz, gz(DTB));
+  assert.equal(r.dtb.alone, xzLen(DTB));
   for (const n of ['emulator', 'inspector']) {
     assert.equal(r[n].raw, r[n].file, `${n} raw`);
-    assert.ok(r[n].gz > 0 && r[n].gz < r[n].raw, `${n} compressed alone ${r[n].gz} against raw ${r[n].raw}`);
+    assert.ok(r[n].alone > 0 && r[n].alone < r[n].raw, `${n} compressed alone ${r[n].alone} against raw ${r[n].raw}`);
   }
   assert.equal(r['page and unpacker'].raw, r['page and unpacker'].file);
-  assert.equal(r['page and unpacker'].gz, '-');
+  assert.equal(r['page and unpacker'].alone, '-');
 });
 
 needsTerser('R5 the budgets are the design rows and every margin is budget minus in file', () => {
@@ -155,7 +150,7 @@ for (const [name, get] of [['no sibling file', FN], ['a sibling file that does n
     const p = get(), r = p.row, { G, B, whole, d } = shares(p);
     assert.deepStrictEqual(p.table.rows[1].v, ['-', '-', '-', 61440, '-']);
     assert.equal(r.kernel.raw, 100003);
-    assert.equal(r.kernel.gz, whole);
+    assert.equal(r.kernel.alone, whole);
     assert.equal(r.kernel.file, B - Math.round(d * B / G));
     assert.deepStrictEqual(r.dtb, FA().row.dtb);
   });
