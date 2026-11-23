@@ -71,7 +71,8 @@ set -- $(od -An -v -tu4 --endian=big -j12 -N12 "$out")
 od -An -v -tu4 --endian=little -j"$1" -N$(($2 - $1)) "$out" | awk -v end="$3" '
   { for (i = 1; i <= NF; i++) w[n++] = $i }
   END {
-    t = 4294967295
+    # p must start numeric: an unset p subscripts w[""], not w[0], skipping word 0.
+    t = 4294967295; p = 0
     if (w[0] == t) p = w[1] == t ? 4 : 2
     for (; p < n; p++) { if (w[p] == t) exit 0; if (w[p] > end) exit 1 }
     exit 1
