@@ -98,7 +98,7 @@ There is no persistent data, access control, audit trail or multi-row operation.
   - `a0` is the word at `sp`, `a1` is `sp+4`, and `a2` is `a1 + 4*(argc+1)`;
   - then it calls `main` and passes `main`'s result to exit 93.
 - Comments say why: the register convention, the vfork contract (OQ2), why there is no `gp` (OQ3) and no realign (OQ4), and the `waitid` field offsets (OQ1).
-- **vfork safety (reviewer check R1).** In `objdump -d` of the checker program, the code from the `clone` `ecall` to the branch on its result has no store and no `ret`. Either the wrapper is inlined, or it is a frameless leaf.
+- **vfork safety (reviewer check R1).** In `objdump -d` of the checker program, the code from the `clone` `ecall` to the branch on its result has no store. A `ret` is allowed only from a frameless leaf (ra never spilled), or the wrapper is inlined.
 
 **`userland/sysnr.sh [HEADER [SYS_H]]` (implementer, POSIX sh).**
 - `HEADER` defaults to `${KERNEL_BUILD:-/kbuild}/out/arch/riscv/include/generated/uapi/asm/unistd_32.h`, the same `KERNEL_BUILD` convention as `kernel/build.sh`. `SYS_H` defaults to the `sys.h` next to the script.
@@ -218,7 +218,7 @@ There is no persistent data, access control, audit trail or multi-row operation.
 | `_start` exits 0 instead of main's result | AC4a (status 4), AC4b (2) | AC3 |
 | `_start` falls through after `main` | AC3 and AC4 (fault: status not 0, 4 or 2) | - |
 | `_start` without `.globl` | AC2a and b (ld warns "cannot find entry symbol": stderr not empty) | - |
-| `slen` as plain `static` | AC2b (`-Wunused-function`) | AC3 |
+| `scmp` or `put` as plain `static` | AC2b (`-Wunused-function`; `slen` is referenced by `put`, so only R4 guards it) | AC3 |
 | `scmp` stops at the shorter string | AC6 (`scmp("ab","a")` and `scmp("a","ab")` give 0) | AC3 |
 | `scmp` returns 0/1 (no sign) | AC6 (`scmp("a","b")` < 0, `scmp("a","ab")` < 0) | AC3 |
 | `put` writes `slen-1` bytes | AC3 (`hello` without `\n`) | - |

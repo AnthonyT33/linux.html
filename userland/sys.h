@@ -105,7 +105,9 @@ static inline long execve(const char *path, char *const argv[], char *const envp
  * or calling anything that writes the stack, would wreck the parent's frame.
  * vfork itself touches no stack: inlined, the ecall sits in the caller's code;
  * out of line (gcc -Os picks that when several call sites share it) it is a
- * frameless leaf whose `ret` jumps through the ra register, not a saved slot. */
+ * frameless leaf whose `ret` jumps through the ra register, not a saved slot.
+ * That holds at -Os, which every build here uses; at -O0 gcc gives it a frame
+ * that saves ra on the stack, which a child must never overwrite. */
 static inline long vfork(void) { return sc2(__NR_clone, 0x4111, 0); }
 
 /* waitid fills a 128-byte siginfo: the child's pid is the int at byte 12, the
