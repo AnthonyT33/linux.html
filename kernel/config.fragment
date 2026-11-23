@@ -1,15 +1,54 @@
 # Merged over `make tinyconfig` by kernel/build.sh, which then checks that
-# every line below survived `make olddefconfig`. These four lines only make it
-# an RV32, no-MMU, M-mode kernel; the real options (console, printk, flat
-# binaries, initramfs) are chosen in #46.
+# every line below survived `make olddefconfig`. The result is an RV32, no-MMU,
+# M-mode kernel linked at our RAM base, with printk, an 8250 serial console,
+# initramfs support and flat binaries, and no modules, networking or block layer.
 #
-# ARCH_RV32I depends on this.
+# Every option line has a why-comment directly above it. A comment never starts
+# with "# CONFIG_", because only the exact not-set form may. A line whose
+# comment starts with "Guard:" cannot be set by a fragment (the symbol is
+# selected or turned off by another option); it is listed so the fragment check
+# fails if that ever stops holding.
+#
+# ARCH_RV32I and PHYS_RAM_BASE_FIXED depend on this.
 CONFIG_NONPORTABLE=y
-# The Base ISA choice defaults to RV64I.
+# 32-bit: the Base ISA choice defaults to RV64I.
 CONFIG_ARCH_RV32I=y
 # Our emulator has no MMU, so the kernel must not need one.
 # CONFIG_MMU is not set
-# tinyconfig turns every prompted bool off, M_MODE too. Without it the kernel
-# runs in S-mode and expects SBI firmware we do not have. The link address
-# (no-MMU links at 0 unless PHYS_RAM_BASE_FIXED is set) is chosen in #46.
+# No firmware: without M-mode the kernel runs in S-mode and expects SBI
+# firmware we do not have. tinyconfig turns it off.
 CONFIG_RISCV_M_MODE=y
+# Our emulator has no C extension: a 16-bit instruction would trap.
+# CONFIG_RISCV_ISA_C is not set
+# Link at the RAM base, not 0: no-MMU kernels are relocatable and linked at 0
+# unless this is set.
+CONFIG_PHYS_RAM_BASE_FIXED=y
+# RAM base of our machine: RAM_BASE in emulator/memory.js, and the reference
+# tree's memory@80000000.
+CONFIG_PHYS_RAM_BASE=0x80000000
+# Guard: PHYS_RAM_BASE_FIXED turns it off; if it is on, the kernel links at 0.
+# CONFIG_RELOCATABLE is not set
+# Guard: the timer, selected by the arch in M-mode.
+CONFIG_CLINT_TIMER=y
+# Keep boot messages, even in the 1 MiB build.
+CONFIG_PRINTK=y
+# The serial console and /dev/console need it.
+CONFIG_TTY=y
+# Our UART is 8250-style.
+CONFIG_SERIAL_8250=y
+# Kernel messages on ttyS0; also builds the uart8250 earlycon.
+CONFIG_SERIAL_8250_CONSOLE=y
+# Finds the UART from the device tree (compatible "ns16850").
+CONFIG_SERIAL_OF_PLATFORM=y
+# Guard: earlycon, selected by SERIAL_8250_CONSOLE.
+CONFIG_SERIAL_EARLYCON=y
+# Initramfs support (Milestone 6 supplies the archive).
+CONFIG_BLK_DEV_INITRD=y
+# No MMU means user programs are bFLT flat binaries.
+CONFIG_BINFMT_FLAT=y
+# Everything is built in; this also guards against a select turning it on.
+# CONFIG_MODULES is not set
+# No networking.
+# CONFIG_NET is not set
+# No block layer: the root is an initramfs.
+# CONFIG_BLOCK is not set

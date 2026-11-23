@@ -1,5 +1,9 @@
 # Size log
 
+Kernel baseline (#46, 2026-11-22): Linux 6.18.64, tinyconfig + kernel/config.fragment. Image 1,913,772 B raw, 731,786 B gzip -9n.
+
+Measured after make kernel with: docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh -c 'wc -c < build/kernel/Image; gzip -9n < build/kernel/Image | wc -c'
+
 The cap is 1,048,576 bytes for `linux.html`. Every size-reducing change gets a line in the change log below: date, change, bytes saved. `make size` (later) measures the real file; this page starts with the offline ceiling experiment.
 
 ## Compression experiment (#13, 2026-11-21)

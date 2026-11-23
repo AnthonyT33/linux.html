@@ -65,6 +65,8 @@ The stamped tree is trusted as it is, like any kbuild `O=` cache. Only the tarba
 - blank lines, a lone `#` and `# ` comments are ignored, but a comment must not start with `# CONFIG_` unless it is the exact not-set form;
 - any other line (an indented option, `FOO=y`, `#CONFIG_X is not set`, a not-set line with a trailing space) stops the run with `build.sh: config.fragment: <line> is not a CONFIG_ line`, because `merge_config.sh` would ignore it and the typo would never be checked.
 
+Every option line in `config.fragment` has its own why-comment directly above it (`test-build.sh` B12 checks this). A comment that starts with `Guard:` marks a line the fragment cannot set, because another option selects the symbol or turns it off; it is there so the check fails if that stops holding. `PHYS_RAM_BASE_FIXED` with `PHYS_RAM_BASE=0x80000000` links the kernel where our machine's RAM starts (`RAM_BASE` in `emulator/memory.js`); without it a no-MMU kernel is relocatable and linked at 0.
+
 The last line is checked even without a trailing newline. A CRLF fragment means the same as its LF form: one trailing CR is stripped from each line before the check, CRs are stripped from the final `.config`, and messages never include a CR.
 
 ## Tests
