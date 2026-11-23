@@ -1,0 +1,281 @@
+// The build rules for user programs (issue #51): `make -C userland` turns every userland/*.c into a bFLT
+// (`<name>.flt`, for the guest) and a static ELF (`<name>.elf`, for qemu-riscv32) in build/userland, and
+// tools/flatcc.sh refuses a flat binary the kernel's GOT walk would refuse. Every test builds in a temp copy
+// of the tree, so the repo's build/ is never touched, and reads the outputs as bytes: the header words, the
+// GOT, the ELF flags, and what the ELF prints under qemu-riscv32.
+//
+// A missing cross gcc, flthdr, make or qemu-riscv32 fails when LHTML_IN_CONTAINER=1 (hint: make image) and is
+// skipped on a host, the same rule as sys.test.mjs. AC11 boots hello.flt as /init on the throwaway smoke
+// kernel, so it is opt-in (needs the volume that tools/flat-test/smoke.sh fills):
+//
+//   docker run --rm -e LHTML_IN_CONTAINER=1 -e FLATBOOT=1 -v lhtml-k:/k -v "$PWD":/work -w /work linuxhtml-tools node --test tests/userland.test.mjs
+
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const IN_CONTAINER = process.env.LHTML_IN_CONTAINER === '1';
+const TOOL = 'riscv32-buildroot-linux-uclibc-';
+const TMP = mkdtempSync(join(tmpdir(), 'userland-test-'));
+after(() => rmSync(TMP, { recursive: true, force: true }));
+
+function which(cmd) {
+  for (const dir of (process.env.PATH || '').split(delimiter)) {
+    const p = join(dir, cmd);
+    if (dir && existsSync(p)) return p;
+  }
+  return null;
+}
+const CC = which(`${TOOL}gcc`), NM = which(`${TOOL}nm`), FLTHDR = which(`${TOOL}flthdr`);
+const MAKE = which('make'), QEMU = which('qemu-riscv32'), QEMUSYS = which('qemu-system-riscv32');
+
+function gated(name, needs, fn) {
+  const missing = Object.keys(needs).filter((n) => !needs[n]);
+  if (!missing.length) return test(name, fn);
+  const why = `${missing.join(' and ')} not found; run in the container (make image)`;
+  if (IN_CONTAINER) return test(name, () => assert.fail(why));
+  return test(name, { skip: why }, () => {});
+}
+const needBuild = { 'cross gcc': CC, flthdr: FLTHDR, make: MAKE, nm: NM };
+const needRun = { ...needBuild, 'qemu-riscv32': QEMU };
+
+let n = 0;
+const fresh = () => { const d = join(TMP, `d${n++}`); mkdirSync(d); return d; };
+
+// A temp tree with the files the build reads, at the same relative paths as the repo. Source mtimes are set 10 s
+// back so the outputs of the first build are newer than every input (the incremental test relies on it).
+function tree() {
+  const t = fresh();
+  mkdirSync(join(t, 'userland'));
+  mkdirSync(join(t, 'tools'));
+  for (const f of readdirSync(join(ROOT, 'userland'))) {
+    if (f === 'Makefile' || /\.[ch]$/.test(f)) cpSync(join(ROOT, 'userland', f), join(t, 'userland', f));
+  }
+  cpSync(join(ROOT, 'tools', 'flatcc.sh'), join(t, 'tools', 'flatcc.sh'));
+  const back = new Date(Date.now() - 10000);
+  for (const d of ['userland', 'tools']) for (const f of readdirSync(join(t, d))) utimesSync(join(t, d, f), back, back);
+  return t;
+}
+
+function make(t) {
+  const env = { ...process.env };
+  for (const k of ['MAKEFLAGS', 'MAKELEVEL', 'MFLAGS']) delete env[k];
+  return spawnSync(MAKE, ['-C', join(t, 'userland')], { encoding: 'utf8', env, timeout: 120000 });
+}
+function builds(t) {
+  const r = make(t);
+  assert.equal(r.status, 0, `make -C userland exited ${r.status}:\n${r.stdout}${r.stderr}`);
+  return r;
+}
+
+let shared;
+const builtTree = () => shared ??= (() => { const t = tree(); return { t, r: builds(t) }; })();
+const out = (t, file) => join(t, 'build', 'userland', file);
+
+function runq(program, args = []) {
+  const r = spawnSync(QEMU, [program, ...args], { encoding: 'utf8', timeout: 10000 });
+  assert.ifError(r.error);
+  return r;
+}
+
+// The bFLT header: magic, then big-endian words (include/uapi/linux/flat.h).
+function header(buf) {
+  const u = (o) => buf.readUInt32BE(o);
+  return { magic: buf.toString('latin1', 0, 4), rev: u(4), entry: u(8), dataStart: u(12), dataEnd: u(16),
+    bssEnd: u(20), stack: u(24), relocStart: u(28), relocCount: u(32), flags: u(36), date: u(40) };
+}
+
+// An independent copy of the kernel's rule, never imported from flatcc.sh: skip_got_header (16 bytes when the
+// first two words are -1, 8 when only the first is), then every non-zero word up to the 0xffffffff terminator
+// must be inside the program (calc_reloc), and the terminator must come before data_end.
+function gotWalk(buf) {
+  const h = header(buf);
+  const word = (p) => buf.readUInt32LE(p);
+  let p = h.dataStart;
+  if (word(p) === 0xffffffff && word(p + 4) === 0xffffffff) p += 16;
+  else if (word(p) === 0xffffffff) p += 8;
+  let nonzero = 0;
+  for (; p + 4 <= h.dataEnd; p += 4) {
+    const w = word(p);
+    if (w === 0xffffffff) return { ok: true, nonzero };
+    if (w !== 0) {
+      nonzero++;
+      if (w > h.bssEnd) return { ok: false, why: `reloc 0x${w.toString(16)} is outside the program (bss_end 0x${h.bssEnd.toString(16)})` };
+    }
+  }
+  return { ok: false, why: 'no 0xffffffff terminator before data_end' };
+}
+function assertWalks(buf, label) {
+  const w = gotWalk(buf);
+  assert.ok(w.ok, `${label}: ${w.why}`);
+  assert.ok(w.nonzero >= 1, `${label}: the GOT walk saw no non-zero entry`);
+}
+
+const eFlags = (file) => readFileSync(file).readUInt32LE(36);
+const isElf = (file) => readFileSync(file).subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+const sizeLines = (stdout) => stdout.split('\n').map((l) => /^(\S+\.flt): (\d+)$/.exec(l)).filter(Boolean).map((m) => [m[1], Number(m[2])]);
+
+gated('AC1: neither hello.flt.gdb nor hello.elf has the C extension (e_flags RVC bit clear)', needBuild, () => {
+  const { t } = builtTree();
+  for (const f of ['hello.flt.gdb', 'hello.elf']) {
+    assert.ok(isElf(out(t, f)), `${f} is not an ELF`);
+    assert.equal(eFlags(out(t, f)) & 1, 0, `${f} has e_flags 0x${eFlags(out(t, f)).toString(16)}: the RVC bit is set`);
+  }
+});
+
+gated('AC2: hello.flt has a valid header (bFLT rev 4, GOT-PIC, stack 0x2000, date 0, entry _start + 0x40) and flthdr agrees', needBuild, (t) => {
+  const { t: d } = builtTree();
+  const file = readFileSync(out(d, 'hello.flt'));
+  const h = header(file);
+  assert.equal(h.magic, 'bFLT');
+  assert.equal(h.rev, 4);
+  assert.equal(h.flags & 3, 3, `flags 0x${h.flags.toString(16)}: Load-to-Ram and Has-PIC-GOT are not both set`);
+  assert.equal(h.flags & 4, 0, 'the gzip flag is set');
+  assert.equal(h.stack, 0x2000);
+  assert.equal(h.date, 0);
+  const sym = spawnSync(NM, [out(d, 'hello.flt.gdb')], { encoding: 'utf8' }).stdout.match(/^([0-9a-f]+) [Tt] _start$/m);
+  assert.ok(sym, '_start is not in hello.flt.gdb');
+  assert.equal(h.entry, parseInt(sym[1], 16) + 0x40, 'entry is not _start plus the 0x40 header');
+  assert.ok(h.dataStart <= h.dataEnd && h.dataEnd <= h.bssEnd, 'data_start <= data_end <= bss_end does not hold');
+  assert.equal(h.relocStart, h.dataEnd);
+  assert.equal(file.length, h.relocStart + 4 * h.relocCount);
+  const p = spawnSync(FLTHDR, ['-p', out(d, 'hello.flt')], { encoding: 'utf8' });
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(p.stdout, /Stack Size:\s+0x2000\b/);
+  assert.match(p.stdout, /Has-PIC-GOT/);
+  t.diagnostic(`hello.flt: ${file.length} bytes`);
+});
+
+gated('AC3: the loader\'s GOT walk accepts hello.flt: a terminator before data_end, entries inside the program', needBuild, () => {
+  assertWalks(readFileSync(out(builtTree().t, 'hello.flt')), 'hello.flt');
+});
+
+// Each fixture has its own _start doing a raw write ecall, so neither depends on sys.h.
+const FIX = (extra, body) => `${extra}
+static const char msg[] = "hello\\n";
+void _start(void)
+{
+    register long a0 __asm__("a0") = 1;
+    register const char *a1 __asm__("a1") = msg;
+    register long a2 __asm__("a2") = 6;
+    register long a7 __asm__("a7") = 64;
+    ${body}
+    __asm__ volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a7) : "memory");
+    a0 = 0;
+    a7 = 93;
+    __asm__ volatile("ecall" : : "r"(a0), "r"(a7));
+    for (;;) {}
+}
+`;
+
+gated('AC4: flatcc.sh rejects a program with an empty GOT (naming the file and GOT) and accepts one with a global', needBuild, () => {
+  const d = fresh();
+  writeFileSync(join(d, 'N.c'), FIX('', ''));
+  writeFileSync(join(d, 'Y.c'), FIX('volatile int g = 7;', 'g = g - 1; a2 = g;'));
+  const flatcc = (name) => spawnSync('sh', [join(ROOT, 'tools', 'flatcc.sh'), '-Os', '-o', `${name}.flt`, `${name}.c`], { cwd: d, encoding: 'utf8' });
+  const y = flatcc('Y');
+  assert.equal(y.status, 0, `the fixture with a global was refused:\n${y.stderr}`);
+  const nn = flatcc('N');
+  assert.ok(nn.status !== 0 && nn.status !== null, `the fixture with an empty GOT was accepted (exit ${nn.status})`);
+  assert.match(nn.stderr, /N\.flt/);
+  assert.match(nn.stderr, /GOT/);
+});
+
+gated('AC5: two flatcc.sh builds of hello.c are byte-identical with the build date 0, whatever the caller\'s SOURCE_DATE_EPOCH', needBuild, () => {
+  const bytes = [];
+  for (let i = 0; i < 2; i++) {
+    const d = fresh();
+    const r = spawnSync('sh', ['tools/flatcc.sh', '-Os', '-Wall', '-Wextra', '-o', join(d, 'hello.flt'), 'userland/hello.c'],
+      { cwd: ROOT, encoding: 'utf8', env: { ...process.env, SOURCE_DATE_EPOCH: '1700000000' } });
+    assert.equal(r.status, 0, r.stderr);
+    bytes.push(readFileSync(join(d, 'hello.flt')));
+  }
+  assert.ok(bytes[0].equals(bytes[1]), 'two builds differ');
+  assert.deepEqual([...bytes[0].subarray(40, 44)], [0, 0, 0, 0]);
+});
+
+gated('AC6: a new two.c dropped into userland/ gets a .flt and an .elf, a size line, and runs under qemu-riscv32', needRun, () => {
+  const t = tree();
+  writeFileSync(join(t, 'userland', 'two.c'), '#include "sys.h"\nint main(void)\n{\n    put(1, "two\\n");\n    return 3;\n}\n');
+  const r = builds(t);
+  assert.equal(r.stderr, '');
+  for (const f of ['two.flt', 'two.elf']) assert.ok(existsSync(out(t, f)), `${f} was not built`);
+  assertWalks(readFileSync(out(t, 'two.flt')), 'two.flt');
+  const lines = sizeLines(r.stdout);
+  assert.deepEqual(lines.map(([name]) => name).sort(), ['hello.flt', 'two.flt'], `size lines:\n${r.stdout}`);
+  for (const [name, bytes] of lines) assert.equal(bytes, statSync(out(t, name)).size, `${name}: the size line is not the file's byte count`);
+  const q = runq(out(t, 'two.elf'));
+  assert.deepEqual([q.stdout, q.stderr, q.status], ['two\n', '', 3]);
+});
+
+gated('AC7: hello.elf is an ELF that prints exactly "hello" and a newline under qemu-riscv32, exit 0', needRun, () => {
+  const { t } = builtTree();
+  assert.ok(isElf(out(t, 'hello.elf')), 'hello.elf does not start with \\x7fELF');
+  const q = runq(out(t, 'hello.elf'));
+  assert.deepEqual([q.stdout, q.stderr, q.status], ['hello\n', '', 0]);
+});
+
+gated('AC8: a second make rebuilds nothing but still prints the size line; a newer sys.h rebuilds both outputs', needBuild, () => {
+  const t = tree();
+  builds(t);
+  const mt = (f) => statSync(out(t, f)).mtimeMs;
+  const before = { flt: mt('hello.flt'), elf: mt('hello.elf') };
+  const again = builds(t);
+  assert.equal(mt('hello.flt'), before.flt, 'hello.flt was rebuilt with nothing changed');
+  assert.equal(mt('hello.elf'), before.elf, 'hello.elf was rebuilt with nothing changed');
+  assert.deepEqual(sizeLines(again.stdout), [['hello.flt', statSync(out(t, 'hello.flt')).size]], `second run stdout:\n${again.stdout}`);
+  const future = new Date(Date.now() + 2000);
+  utimesSync(join(t, 'userland', 'sys.h'), future, future);
+  builds(t);
+  assert.ok(mt('hello.flt') > before.flt, 'hello.flt was not rebuilt after sys.h changed');
+  assert.ok(mt('hello.elf') > before.elf, 'hello.elf was not rebuilt after sys.h changed');
+});
+
+gated('AC9: a program that does not compile fails the build and the error names the file', needBuild, () => {
+  const t = tree();
+  writeFileSync(join(t, 'userland', 'bad.c'), 'int main(void){ return x; }\n');
+  const r = make(t);
+  assert.ok(r.status !== 0 && r.status !== null, `make exited ${r.status} with a broken program in userland/`);
+  assert.match(r.stderr, /bad\.c/);
+});
+
+// A newc cpio with /init (the flat binary) and /dev/console (character device 5:1), as smoke.sh packs.
+function newc(init) {
+  const parts = [];
+  let ino = 1;
+  const add = (name, mode, data = Buffer.alloc(0), rdev = [0, 0]) => {
+    const nm = Buffer.from(`${name}\0`);
+    const hex = (v) => v.toString(16).padStart(8, '0');
+    const head = `070701${[ino++, mode, 0, 0, 1, 0, data.length, 0, 0, rdev[0], rdev[1], nm.length, 0].map(hex).join('')}`;
+    parts.push(Buffer.from(head), nm, Buffer.alloc((4 - ((110 + nm.length) % 4)) % 4), data, Buffer.alloc((4 - (data.length % 4)) % 4));
+  };
+  add('dev', 0o040755);
+  add('dev/console', 0o020600, Buffer.alloc(0), [5, 1]);
+  add('init', 0o100755, init);
+  add('TRAILER!!!', 0);
+  return Buffer.concat(parts);
+}
+
+const KDIR = process.env.KDIR || '/k';
+if (process.env.FLATBOOT !== '1') {
+  test('AC11: hello.flt boots as /init on a real flat loader', { skip: 'opt-in: set FLATBOOT=1 (needs the smoke kernel from tools/flat-test/smoke.sh)' }, () => {});
+} else {
+  gated('AC11: hello.flt boots as /init on a real flat loader: prints hello, exit code 0, no reloc error', { ...needBuild, 'qemu-system-riscv32': QEMUSYS }, () => {
+    assert.ok(existsSync(join(KDIR, 'Image')), `${KDIR}/Image is missing: run tools/flat-test/smoke.sh to build the smoke kernel`);
+    const { t } = builtTree();
+    const d = fresh();
+    writeFileSync(join(d, 'rootfs.cpio'), newc(readFileSync(out(t, 'hello.flt'))));
+    const r = spawnSync(QEMUSYS, ['-M', 'virt', '-bios', 'none', '-cpu', 'rv32,mmu=off', '-m', '64M', '-nographic', '-no-reboot',
+      '-kernel', join(KDIR, 'Image'), '-initrd', join(d, 'rootfs.cpio'), '-append', 'console=ttyS0 panic=-1'],
+    { encoding: 'utf8', timeout: 60000 });
+    const text = `${r.stdout}`.replace(/\r/g, '');
+    assert.ok(!text.includes('reloc outside program'), `the loader refused hello.flt:\n${text}`);
+    assert.ok(text.split('\n').includes('hello'), `no line "hello" in the boot output:\n${text}`);
+    assert.ok(text.includes('exitcode=0x00000000'), `init did not exit with code 0:\n${text}`);
+  });
+}
