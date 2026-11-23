@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel dtb userland; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel kernel-size dtb userland; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 line="$(grep -E "^ *ref-html +[A-Za-z]" "$T/help")"
@@ -181,6 +181,16 @@ case "$log" in *" -it "*) bad "host kernel: is not interactive (got: $log)";; *"
 ul_line="$(grep -n 'linuxhtml-tools make -C userland' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
 kb_line="$(grep -n 'kernel/build.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
 { [ -n "$ul_line" ] && [ -n "$kb_line" ] && [ "$ul_line" -lt "$kb_line" ]; } && ok "host kernel: make -C userland runs before kernel/build.sh" || bad "host kernel: make -C userland runs before kernel/build.sh (userland line '$ul_line', build.sh line '$kb_line', log: $log)"
+
+# kernel-size reads the same volume as kernel but builds nothing: one non-interactive run of the breakdown script, no userland, no build.sh, no pack.js.
+rm -f "$T/docker.log"
+onhost kernel-size > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
+{ [ "$runs" = 1 ] && case "$log" in *"-v lhtml-kernel:/kbuild"*"linuxhtml-tools kernel/breakdown.sh"*) true;; *) false;; esac \
+  && ! grep -q ' -it ' "$T/docker.log" && ! grep -q 'kernel/build.sh' "$T/docker.log" && ! grep -q 'make -C userland' "$T/docker.log" && ! grep -q 'pack.js' "$T/docker.log"; } \
+  && ok "host kernel-size: one non-interactive run of kernel/breakdown.sh with the lhtml-kernel volume, and no kernel, userland or pack build" \
+  || bad "host kernel-size: one non-interactive run of kernel/breakdown.sh with the lhtml-kernel volume, and no kernel, userland or pack build (runs '$runs', got: $log)"
 
 # dtb compiles our own tree in the container, like ref-image: one run, never with -it.
 rm -f "$T/docker.log"
