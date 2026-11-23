@@ -1,6 +1,6 @@
 # tools/
 
-Build tooling that ships with the repo: `flatcc.sh` (the only way to build flat binaries), `versions.sh` (prints every toolchain version), `kernel-probe.sh` (does a release build as RV32 no-MMU?), `buildroot-toolchain.defconfig`, and `flat-test/` (boots a flat init on a real no-MMU kernel).
+Build tooling that ships with the repo: `flatcc.sh` (the only way to build flat binaries; `FLATCC_ELF=1` builds a static ELF with the same flags for `qemu-riscv32`, and every flat build replays the kernel's GOT walk on the output, failing on a binary the loader would refuse), `versions.sh` (prints every toolchain version), `kernel-probe.sh` (does a release build as RV32 no-MMU?), `buildroot-toolchain.defconfig`, and `flat-test/` (boots a flat init on a real no-MMU kernel).
 
 `pack.js` is the stage-1 packer (#38): `node tools/pack.js IMAGE DTB OUT` writes `OUT`, the single page. It reads its sources relative to itself (`../emulator`, `../web`), so a copied tree packs its own copy, and LF and CRLF checkouts give the same bytes.
 - Code: the shipped emulator modules, the inspector's `emulator/disasm.js`, `web/term.js`, `web/loop.js`, the template's script and `web/unpack.js`, inlined into one classic script (rules in `web/README.md`), checked to compile, then minified with terser (top-level mangling, three compress passes, `ascii_only`).

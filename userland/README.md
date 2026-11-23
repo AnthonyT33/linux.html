@@ -1,6 +1,6 @@
 # userland/
 
-Our own programs for the guest, with no C library. Milestone 6 builds them up: the system-call layer first (#50), then flat-binary build rules (#51), then `init` and the shell.
+Our own programs for the guest, with no C library. Milestone 6 builds them up: the system-call layer first (#50), then flat-binary build rules (#51, `make userland` below), then `init` and the shell.
 
 ## sys.h
 
@@ -11,17 +11,26 @@ Our own programs for the guest, with no C library. Milestone 6 builds them up: t
 
 RV32 has no `wait4` and no `vfork`: `waitid` and `clone(CLONE_VM|CLONE_VFORK|SIGCHLD)` stand in for them. A program is one `.c` file that includes `sys.h` (two would each define `_start`). Read first: `man 2 syscall` and the kernel's `tools/include/nolibc/arch-riscv.h`.
 
+## Building: make userland
+
+`make userland` (from the repo root; `make -C userland` inside the container) builds every `userland/*.c` into `build/userland/`:
+- `<name>.flt`, the bFLT flat binary for the guest, with `<name>.flt.gdb` (its debug ELF, from elf2flt) next to it;
+- `<name>.elf`, a static ELF of the same code for `qemu-riscv32` tests.
+
+To add a program, drop `name.c` here; it must include `sys.h`. Every run, rebuilt or not, ends with one line per program, `name.flt: <bytes>`, the size of the flat binary. Both outputs come from `tools/flatcc.sh` with one flag list (`-march=rv32ima`, since our emulator has no C extension until Milestone 7) and `CFLAGS = -Os -Wall -Wextra`; `-Os` is required, as `vfork` relies on it. A program that does not compile fails the build.
+
+**Why `_start` calls `main` through the GOT.** With the `Has-PIC-GOT` flag the kernel's flat loader treats the start of the data segment as the GOT: it relocates every non-zero word there up to a `0xffffffff` terminator and refuses an address outside the program. A program that uses no non-static global (like `hello`) has an empty GOT and no terminator there, so the loader "relocated" the bytes of its string `hello` and refused it (`binfmt_flat: reloc outside program 0x6c6c6568`, the bytes of `hell`). `_start` reaching `main` through `main`'s GOT entry gives every program one entry; it costs `hello.flt` 64 B (240 to 304), of which 8 B are instructions and 4 B the entry, the rest elf2flt's layout. `flatcc.sh` also replays the loader's walk on every flat build, so a binary the kernel would refuse fails the build, not the boot.
+
 ## hello
 
-`hello.c` is the smallest program on `sys.h`. Here it is a plain static ELF that runs under `qemu-riscv32` (user mode, from the `qemu-user` package in the tools image); flat build rules for the guest arrive in #51. In the container:
+`hello.c` is the smallest program on `sys.h`. Its ELF runs under `qemu-riscv32` (user mode, from the `qemu-user` package in the tools image). In the container:
 
 ```sh
-riscv32-buildroot-linux-uclibc-gcc -Os -Wall -Wextra -ffreestanding -fPIC -mno-relax -nostdlib -static \
-  -march=rv32ima -mabi=ilp32 -Iuserland -o /tmp/hello userland/hello.c
+FLATCC_ELF=1 sh tools/flatcc.sh -Os -Wall -Wextra -o /tmp/hello userland/hello.c
 qemu-riscv32 /tmp/hello
 ```
 
-These are `tools/flatcc.sh`'s compile flags without the elf2flt parts, plus `-march=rv32ima` because our emulator has no C extension yet. `tests/sys.test.mjs` builds and runs the same way.
+`tests/sys.test.mjs` builds and runs it with the same flags, spelled out.
 
 ## sysnr.sh
 
