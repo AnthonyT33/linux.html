@@ -78,6 +78,7 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | 2026-11-23 | #61: `UNIX98_PTYS` and `LEGACY_PTYS` off (pty driver and devpts). linux.html 757,576 -> 752,216; Image raw 1,570,756 -> 1,562,496 (-8,260) | 5,360 |
 | 2026-11-23 | #61: `BINFMT_ELF_FDPIC` off (and `ELFCORE` with it). linux.html 752,216 -> 747,592; Image raw 1,562,496 -> 1,562,432 (-64; non-zero bytes -4,211, the rest became alignment padding) | 4,624 |
 | 2026-11-23 | #61: `RISCV_EFFICIENT_UNALIGNED_ACCESS` instead of the default `RISCV_PROBE_UNALIGNED_ACCESS` (no misaligned-access trap emulation or boot-time probe; no `-mstrict-align`). linux.html 747,592 -> 745,227; Image raw 1,562,432 -> 1,554,240 (-8,192) | 2,365 |
+| 2026-11-23 | #61: `LOG_BUF_SHIFT=12` (printk ring 4 KiB instead of 128 KiB; its zero-filled record arrays shrink). linux.html 745,227 -> 743,484; Image raw 1,554,240 -> 1,157,440 (-396,800) | 1,743 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 

@@ -47,6 +47,11 @@ CONFIG_CLINT_TIMER=y
 CONFIG_HZ_100=y
 # Keep boot messages, even in the 1 MiB build.
 CONFIG_PRINTK=y
+# The smallest log ring: 4 KiB of text instead of 128 KiB. Its record arrays
+# are initialised data, so they ship in Image (396,800 B raw, almost all
+# zeros: linux.html -1,743 B, measured in #61). The whole boot log, 51 records
+# and about 2.7 KB of text, still fits, so dmesg starts at the banner.
+CONFIG_LOG_BUF_SHIFT=12
 # The serial console and /dev/console need it.
 CONFIG_TTY=y
 # No virtual terminals: there is no screen or keyboard, our console is ttyS0,
