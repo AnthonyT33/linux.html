@@ -103,3 +103,8 @@ Baseline Image 1,913,772 B raw, 731,786 B gzip. Default-y extras pulled in by TT
 
 ## Found in #52 (for Milestone 7)
 - All seven RD_* decompressors (and XZ_DEC) are unneeded now that the initramfs is uncompressed. Measured, not committed: raw Image 1,913,772 -> 1,799,084 (-114,688 B), gzip 731,859 -> 675,070 (-56,789 B).
+
+## Deferred in #53
+- /proc mount in init: PROC_FS is off, so the call (about 28 B) goes in with the slice that enables it.
+- Slower emulator mtime rate (less than 1 tick per step) instead of HZ_100: an emulator and size decision, possible M7 item. Would let HZ be raised again.
+- Trick: init shares one "/bin/sh" literal between argv[0] and the path (saves a string).
