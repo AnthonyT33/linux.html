@@ -82,3 +82,5 @@ Init and stub sh packed (#53, 2026-11-23): linux.html 984,792 B (+545 B vs #52; 
 Shell packed (#54, 2026-11-23): linux.html 985,344 B (+552 B vs #53; sh.flt 1,452 B replaces the 448 B stub), 63,232 B under the cap.
 
 Tools packed (#55, 2026-11-23): linux.html 985,996 B (+652 B vs #54), 62,580 B under the cap. Per binary: cat 440, dmesg 384, ls 504, mkdir 344, rm 344, sh 1,452, init 368 (hello 304, not packed). Packed programs 3,836 B of the 61,440 B budget.
+
+Pipes and redirection packed (#56, 2026-11-23): linux.html 986,318 B (+322 vs #55; sh.flt 1,992 B, +540), 62,258 B under the cap. Per binary: sh 1,992, cat 440, dmesg 384, ls 504, mkdir 344, rm 344, init 368. Packed programs 4,376 B of 61,440 B.

@@ -119,3 +119,9 @@ Baseline Image 1,913,772 B raw, 731,786 B gzip. Default-y extras pulled in by TT
 - ps is out: CONFIG_PROC_FS is off.
 - Deferred behaviours: tools print one fixed `<operand>: failed` text; mkdir/rm with no operand do nothing; ls skips dot names and is unsorted; dmesg prints raw `<N>` prefixes (stripping them costs about 40 B); cat with no operand reports a stdin error as argv[0].
 - Test gap (reviewer, minor): mkdir mode 0775 vs 0777 is not distinguished at umask 002 (run M1 at umask 0); the budget test hard-codes the program list.
+
+## Findings from #56 (pipes and redirection)
+- Test-spec finding: rows C16 and C17 of the boot test attribute a failure to the same cause; P13 and P18 only check middle targets of a pipeline. Minor, left as is.
+- A failed `pipe2` leaves `pf` uninitialised on the first pipeline; the spec puts it out of scope (any behaviour except a hang), and no path hangs.
+- `tools.test AC2 K1` race: cat with operands exits before the test writes stdin (EPIPE from spawnSync). Re-run is green; fix would be to ignore EPIPE in that test.
+- Docker volume `lhtml-impl56` was created by the implementer; remove with `docker volume rm lhtml-impl56` when done.

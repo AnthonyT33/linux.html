@@ -200,7 +200,15 @@ S15 echo hi | nosuch
 S16 > empty
 S17 cat < f > g; cat g
 S18 pwd > p
+S19 nosuch | echo hi
+S20 echo A > g2 | cat; cat g2
+S21 echo hi | cat < f
 ```
+(S19 to S21 were added after review: each kills a mutant that passed the first 48 tests. S19: a failed external first stage must not be blamed on a builtin last stage, so `pid` is reset per stage. S20 and S21: a redirection beats the pipe on the same fd. Their stdout adds `hi
+A
+z
+`, their stderr three `# ` prompts, and W also holds `g2` = `A
+`; `tests/sh.test.mjs` has the exact strings.)
 (The `Sk` labels are not typed.) THEN:
 - the status is 0 and the run was not killed by the limit;
 - stdout is exactly `hi\na b\n<b>\nx\nx\ny\nz\n| < >> a>b\nb\nz\n`;
