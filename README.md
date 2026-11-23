@@ -95,11 +95,10 @@ By design:
 - **No MMU.** This is a no-MMU kernel (`uClinux` style) with no memory protection: a wild pointer in any program can corrupt the kernel or other programs. There is no `fork`, only `vfork`, and programs are flat binaries built with our own wrapper, not desktop Linux programs.
 - **One CPU, 64 MiB of RAM, no network, no graphics, no persistent disk.** The root filesystem is an in-memory initramfs; nothing you do survives a reload.
 - **Our own small userland** (own `init`, shell and a few tools), not BusyBox or a full distribution.
-- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about 240 million instructions to reach the no-init panic (the count moves between kernel builds).
+- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about four times as many to reach its `# ` prompt (the count moves between kernel builds).
 
 Today:
 
-- Our kernel has no `init`, so it panics at the end of boot. A shell needs Milestone 6.
 - The kernel is bigger than the size plan: our Image is 1,913,772 B raw and about 732 KB gzipped, against a design target of about 570 KiB gzipped. Cutting it is Milestone 7. The packed page still fits the 1 MiB cap.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
