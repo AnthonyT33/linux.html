@@ -192,7 +192,7 @@ The chosen row saves about 1.5 KB net over the template literal. The lead `*` al
 | payload rule also skips ASCII-first comments | N7(d) | |
 | old base64 rule kept | N7(e) | |
 | page still uses `atob` | K1 (absent from the sandbox) | |
-| wrapper sliced off by one | K1 on F (X corrupt) | |
+| wrapper sliced off by one | K1 on F at the start (slice(4, ...)); at the end it is equivalent (the extra byte follows the LZMA2 end marker and unlzma never reads it) | |
 | unescape step missing | E1 `*` block; K1 on F | |
 | label still `base64`, or payload measured wrongly | R1, K3 | |
 | decoder bloat | S2 | |
