@@ -43,6 +43,12 @@ CONFIG_HZ_100=y
 CONFIG_PRINTK=y
 # The serial console and /dev/console need it.
 CONFIG_TTY=y
+# No virtual terminals: there is no screen or keyboard, our console is ttyS0,
+# and /init opens the static /dev/console node. VT is the only option that
+# selects INPUT, so this also drops the input layer, serio, the PS/2 keyboard
+# and mouse drivers, HID and the dummy console: Image -236,264 B raw,
+# linux.html -153,078 B (measured in #61).
+# CONFIG_VT is not set
 # Our UART is 8250-style.
 CONFIG_SERIAL_8250=y
 # Kernel messages on ttyS0; also builds the uart8250 earlycon.
