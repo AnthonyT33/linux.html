@@ -42,8 +42,14 @@ CONFIG_SERIAL_8250_CONSOLE=y
 CONFIG_SERIAL_OF_PLATFORM=y
 # Guard: earlycon, selected by SERIAL_8250_CONSOLE.
 CONFIG_SERIAL_EARLYCON=y
-# Initramfs support (Milestone 6 supplies the archive).
+# Initramfs support; the archive is built in (the next two lines).
 CONFIG_BLK_DEV_INITRD=y
+# Pack our root filesystem into Image. Absolute: kbuild reads it from its
+# objtree in the volume, and every container run mounts the repo at /work.
+CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"
+# Uncompressed: the page compresses everything once, and with RD_GZIP on the
+# choice would otherwise default to GZIP.
+CONFIG_INITRAMFS_COMPRESSION_NONE=y
 # No MMU means user programs are bFLT flat binaries.
 CONFIG_BINFMT_FLAT=y
 # Everything is built in; this also guards against a select turning it on.

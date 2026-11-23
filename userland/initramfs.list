@@ -1,0 +1,16 @@
+# The guest's root filesystem, in gen_init_cpio's format (the kernel's
+# usr/gen_init_cpio.c usage text). kbuild packs it into Image through
+# CONFIG_INITRAMFS_SOURCE in kernel/config.fragment.
+#
+# Paths outside the guest are container paths: kbuild reads this list from its
+# objtree in the lhtml-kernel volume, so only /work (the repo) is stable.
+# The unpacker creates no parent directories, so a directory comes before what
+# is in it. There is no devtmpfs, so /dev/console is a static node: without it
+# the kernel cannot open a console for /init. /bin, /proc and /tmp are empty
+# mount points for init.
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+file /init /work/build/userland/hello.flt 0755 0 0
+dir /bin 0755 0 0
+dir /proc 0755 0 0
+dir /tmp 1777 0 0
