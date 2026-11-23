@@ -75,7 +75,7 @@ There is no persistent data, access control, audit trail or multi-row operation.
   - `SOURCE_DATE_EPOCH=0` exported, then `$CC B -Wl,-u,_GLOBAL_OFFSET_TABLE_` plus elf2flt options `-r -s 8192` (any spelling verified above), then `"$@"`.
   - Then the existing `Has-PIC-GOT` check.
   - Then the **GOT guard G**, which follows the kernel's rule:
-    - Read the big-endian header words: data_start at byte 8, data_end at 12, bss_end at 16.
+    - Read the big-endian header words: data_start at byte 12, data_end at 16, bss_end at 20 (bytes 0 to 8 are magic and rev, 8 is the entry).
     - Let p = data_start, and read the little-endian words w0 at p and w1 at p+4.
     - If both are 0xffffffff, p += 16. Otherwise, if only w0 is, p += 8. This is `skip_got_header`.
     - Then read little-endian words from p. Stop with success at 0xffffffff. Every non-zero word before it must be ≤ bss_end (`calc_reloc`'s limit: text_len = data_start, plus data and bss). The terminator must come before data_end.
