@@ -12,7 +12,8 @@
 	// Read by early boot (drivers/of/fdt.c). The 8250 OF earlycon and the serial core
 	// both take the UART from stdout-path, so the command line needs no console=.
 	chosen {
-		// Bare earlycon: the console from the first line, before the 8250 driver probes.
+		// Bare earlycon. Without printk (kernel/config.fragment) it has nothing to
+		// print, so it is inert; it stays until a slice that changes the tree.
 		bootargs = "earlycon";
 		stdout-path = "/uart@10000000";
 	};
