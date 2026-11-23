@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -43,6 +43,7 @@ else bad "make test passes with real tests and no gcc"; fi
 grep -q 'steps to login:' "$T/test" && ok "make test ran the boot test (its diagnostic is in the output)" || bad "make test ran the boot test (its diagnostic is in the output)"
 [ -f build/ref/Image ] && ok "make test left build/ref/Image" || bad "make test left build/ref/Image"
 [ -f build/dts/ref.dtb ] && ok "make test left build/dts/ref.dtb" || bad "make test left build/dts/ref.dtb"
+[ -f build/dts/machine.dtb ] && ok "make test left build/dts/machine.dtb" || bad "make test left build/dts/machine.dtb"
 cmp -s docs/notes/ref-machine.dts "$T/ref-machine.dts" && ok "make test leaves docs/notes/ref-machine.dts byte-identical" || bad "make test leaves docs/notes/ref-machine.dts byte-identical"
 
 # --- make builds linux.html at any size; make size fails above the cap ----------
@@ -128,6 +129,14 @@ log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"-v lhtml-kernel:/kbuild"*"linuxhtml-tools kernel/build.sh"*) ok "host kernel: runs kernel/build.sh with the lhtml-kernel volume";; *) bad "host kernel: runs kernel/build.sh with the lhtml-kernel volume (got: $log)";; esac
 case "$log" in *" -it "*) bad "host kernel: is not interactive (got: $log)";; *"kernel/build.sh"*) ok "host kernel: is not interactive";; *) bad "host kernel: is not interactive (no run logged)";; esac
 
+# dtb compiles our own tree in the container, like ref-image: one run, never with -it.
+rm -f "$T/docker.log"
+onhost dtb > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"linuxhtml-tools"*"dtc"*"dts/machine.dts"*) ok "host dtb: runs dtc on dts/machine.dts in the image";; *) bad "host dtb: runs dtc on dts/machine.dts in the image (got: $log)";; esac
+runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
+case "$log" in *" -it "*) bad "host dtb: is not interactive (got: $log)";; *) [ "$runs" = 1 ] && ok "host dtb: one non-interactive container run" || bad "host dtb: one non-interactive container run (runs: '$runs')";; esac
+
 # make test never builds a kernel: the default suite stays fast.
 rm -f "$T/docker.log"
 onhost test > /dev/null 2>&1
@@ -137,9 +146,9 @@ onhost test > /dev/null 2>&1
 rm -f "$T/docker.log"
 onhost test > /dev/null 2>&1
 test_line="$(grep -n 'node --test' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
-for script in riscv-tests ref-image; do
-  build_line="$(grep -n "tools/$script.sh" "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
-  { [ -n "$build_line" ] && [ -n "$test_line" ] && [ "$build_line" -lt "$test_line" ]; } && ok "host test: tools/$script.sh runs before node --test" || bad "host test: tools/$script.sh runs before node --test (build line '$build_line', test line '$test_line')"
+for script in tools/riscv-tests.sh tools/ref-image.sh dts/machine.dts; do
+  build_line="$(grep -n "$script" "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+  { [ -n "$build_line" ] && [ -n "$test_line" ] && [ "$build_line" -lt "$test_line" ]; } && ok "host test: $script runs before node --test" || bad "host test: $script runs before node --test (build line '$build_line', test line '$test_line')"
 done
 
 rm -f "$T/docker.log"
