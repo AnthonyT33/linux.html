@@ -92,9 +92,9 @@ test('E5 the browser simulation maps 0x80, 0x81 and 0x9F, ends lines, NUL and th
   const page = (body, tail = '</script>') => Buffer.concat([Buffer.from(HEAD), Buffer.from(body, 'latin1'), Buffer.from(tail, 'latin1')]);
   const run = (body, tail) => browserScript(page(body, tail));
 
-  assert.equal(run('\x80\x81\x9f'), '€\u0081Ÿ', '0x80, 0x81 and 0x9F');
+  assert.equal(run('\x80\x81\x9f'), '\u20ac\u0081\u0178', '0x80, 0x81 and 0x9F');
   assert.equal(run('a\r\nb\rc\r\r\nd\n\re'), 'a\nb\nc\n\nd\n\ne', 'CR LF and a lone CR become LF');
-  assert.equal(run('a\0b\0\0'), 'a�b��', 'NUL becomes U+FFFD');
+  assert.equal(run('a\0b\0\0'), 'a\ufffdb\ufffd\ufffd', 'NUL becomes U+FFFD');
   assert.equal(browserScript(Buffer.from(`${HEAD}a</SCRIPT b</script>`)), 'a', 'the first end tag, in any case, followed by a space');
   assert.equal(run('a</scripts>b</script/'), 'a</scripts>b', '</scripts is not an end tag');
   for (const [name, c] of [['TAB', '\t'], ['LF', '\n'], ['FF', '\f'], ['space', ' '], ['slash', '/'], ['>', '>']]) {

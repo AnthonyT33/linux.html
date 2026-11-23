@@ -194,7 +194,7 @@ export function browserScript(buf) {
   if (!m) throw new Error('the script has no end tag, a browser would not run it');
   const content = text.slice(start, m.index);
   if (content.includes('<!--')) throw new Error('<!-- in the script: the escaped states are not modelled, a browser may not run it');
-  return content.replace(/\0/g, '�');
+  return content.replace(/\0/g, '\ufffd');
 }
 
 // The oracle for the payload comment (spec 0056): B is the bytes between the first `/*` of the file and the first `*/` after it,
