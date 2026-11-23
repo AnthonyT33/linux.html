@@ -84,6 +84,7 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | 2026-11-23 | #65 (spec 0056): payload as bytes in a windows-1252 page (`<meta charset=l1>`), not base64. Escapes cost 3,145 B (0.79%); the decoder is 192 B. linux.html 539,460 -> 410,297. **Under 524,288 (512 KiB) by 113,991 B**; `make size CAP=524288` passes | 129,163 |
 | 2026-11-23 | #81 (spec 0057), version 2: `PRINTK` off, `LOG_BUF_SHIFT` with it (no boot log, message strings, log ring or `syslog`). Fixed container hostname; the banner is gone, so no build-host noise. linux.html 410,042 -> 375,899; Image raw 1,157,440 -> 1,045,920 (-111,520) | 34,143 |
 | 2026-11-23 | #81 (spec 0057): `/bin/dmesg` removed (nothing left for it to read). Archive 6,144 -> 5,632 B; the Image stays 1,045,920 B raw (alignment padding takes the freed bytes). linux.html 375,899 -> 375,792 | 107 |
+| 2026-11-23 | #81 (spec 0057): `INIT_STACK_NONE` instead of the default `INIT_STACK_ALL_ZERO` (no zeroing of stack variables at function entry; no MMU, so it protected nothing). linux.html 375,792 -> 372,591; Image raw 1,045,920 -> 1,037,728 (-8,192). **Under 393,216 (384 KiB) by 20,625 B**; `make size CAP=393216` passes | 3,201 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 

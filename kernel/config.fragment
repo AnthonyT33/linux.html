@@ -27,6 +27,12 @@ CONFIG_RISCV_M_MODE=y
 # the compiler may emit misaligned accesses: on a machine that traps on them
 # this kernel would fault. linux.html -2,365 B (measured in #61).
 CONFIG_RISCV_EFFICIENT_UNALIGNED_ACCESS=y
+# No stack-variable initialisation. The default, INIT_STACK_ALL_ZERO (our GCC
+# has -ftrivial-auto-var-init=zero), zeroes every stack variable at function
+# entry, which hardens against leaking old stack contents. With no MMU any
+# program can read all memory anyway, so here it protects nothing.
+# linux.html -3,201 B on top of PRINTK off (measured in spec 0057).
+CONFIG_INIT_STACK_NONE=y
 # Link at the RAM base, not 0: no-MMU kernels are relocatable and linked at 0
 # unless this is set.
 CONFIG_PHYS_RAM_BASE_FIXED=y
