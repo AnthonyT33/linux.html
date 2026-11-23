@@ -145,6 +145,11 @@ log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"-v lhtml-kernel:/kbuild"*"linuxhtml-tools kernel/build.sh"*) ok "host kernel: runs kernel/build.sh with the lhtml-kernel volume";; *) bad "host kernel: runs kernel/build.sh with the lhtml-kernel volume (got: $log)";; esac
 case "$log" in *" -it "*) bad "host kernel: is not interactive (got: $log)";; *"kernel/build.sh"*) ok "host kernel: is not interactive";; *) bad "host kernel: is not interactive (no run logged)";; esac
 
+# The initramfs list names build/userland/hello.flt, so make kernel builds userland in an earlier container run than build.sh.
+ul_line="$(grep -n 'linuxhtml-tools make -C userland' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+kb_line="$(grep -n 'kernel/build.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+{ [ -n "$ul_line" ] && [ -n "$kb_line" ] && [ "$ul_line" -lt "$kb_line" ]; } && ok "host kernel: make -C userland runs before kernel/build.sh" || bad "host kernel: make -C userland runs before kernel/build.sh (userland line '$ul_line', build.sh line '$kb_line', log: $log)"
+
 # dtb compiles our own tree in the container, like ref-image: one run, never with -it.
 rm -f "$T/docker.log"
 onhost dtb > /dev/null 2>&1
