@@ -27,9 +27,10 @@
 //   T, so one placeholder carries both. It is called per character because
 //   that costs fewer bytes than a variable, and the decode is still fast.
 // - match pairs each `*` with its code, so one map handles escapes and plain
-//   characters. charCodeAt(1) is NaN for a plain character, and an escape
-//   never decodes to 0, so `||` falls through exactly for plain ones. ~j is
-//   0 when the character is not in T: its own code is then its byte.
+//   characters. T has no `*`, so an escape pair is never found in it (j is
+//   -1). Then charCodeAt(1) is NaN for a plain character, and an escape never
+//   decodes to 0, so `||` falls through exactly for plain ones. The s flag
+//   lets . match LF.
 // - DTB first, so the split is the DTB length: 4 digits for the 1,536-B
 //   reference tree, where the image length would need 7. machine() places
 //   both parts in RAM itself, so nothing else about the layout is stored.
@@ -39,5 +40,5 @@
 // - The arrows' parameters hold f and the result: an assignment would hit
 //   the page globals t or p (pack.js, "Reserved names").
 // - slice copies where subarray would not, but is 3 B shorter at each use.
-(f => (p => boot(p.slice(SPLIT), p.slice(0, SPLIT)))(unlzma(Uint8Array.from((f + '').slice(5, -37).match(/\*?[^]/g),
-  (c, i, j = f().indexOf(c)) => c.charCodeAt(1) - 64 || (~j ? j && j + 127 : c.charCodeAt())))))(PAYLOAD)
+(f => (p => boot(p.slice(SPLIT), p.slice(0, SPLIT)))(unlzma(Uint8Array.from((f + '').slice(5, -37).match(/\*?./gs),
+  (c, i, j = f().indexOf(c)) => ~j ? j && j + 127 : c.charCodeAt(1) - 64 || c.charCodeAt()))))(PAYLOAD)
