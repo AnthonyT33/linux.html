@@ -112,3 +112,10 @@ Baseline Image 1,913,772 B raw, 731,786 B gzip. Default-y extras pulled in by TT
 ## Deferred in #54
 - Signal-killed child shown as [exit S] (distinct format costs about 12 B); slash paths for external commands (no PATH search); cd error text reuses not found.
 - A bare exit status, status above 127, av size and console Ctrl-D have no tests (reviewer minor findings).
+
+## Found in #55 (for Milestone 7)
+- `-fno-asynchronous-unwind-tables -fno-unwind-tables` in tools/flatcc.sh drops the 40 B .eh_frame per program (about 280 B over seven programs, before 32 B text rounding).
+- One multi-call binary instead of five tools would save about 800 B (the issue asks for one .c per tool, so not done).
+- ps is out: CONFIG_PROC_FS is off.
+- Deferred behaviours: tools print one fixed `<operand>: failed` text; mkdir/rm with no operand do nothing; ls skips dot names and is unsorted; dmesg prints raw `<N>` prefixes (stripping them costs about 40 B); cat with no operand reports a stdin error as argv[0].
+- Test gap (reviewer, minor): mkdir mode 0775 vs 0777 is not distinguished at umask 002 (run M1 at umask 0); the budget test hard-codes the program list.

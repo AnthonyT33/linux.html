@@ -80,3 +80,5 @@ Initramfs packed (#52, 2026-11-23): linux.html 984,247 B (+131 B; Image raw unch
 Init and stub sh packed (#53, 2026-11-23): linux.html 984,792 B (+545 B vs #52; init.flt 368 B, sh.flt 448 B, CONFIG_HZ_100 raw Image -256 B, gzip +225 B), 63,784 B under the cap.
 
 Shell packed (#54, 2026-11-23): linux.html 985,344 B (+552 B vs #53; sh.flt 1,452 B replaces the 448 B stub), 63,232 B under the cap.
+
+Tools packed (#55, 2026-11-23): linux.html 985,996 B (+652 B vs #54), 62,580 B under the cap. Per binary: cat 440, dmesg 384, ls 504, mkdir 344, rm 344, sh 1,452, init 368 (hello 304, not packed). Packed programs 3,836 B of the 61,440 B budget.
