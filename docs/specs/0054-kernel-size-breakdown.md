@@ -228,6 +228,7 @@ There is no persistent data, access control or audit trail, and PROJECT.md names
   Rules for the candidates:
   - a measured figure taken from an older Image (for example #52's RD_* −114,688 B on the 1,913,772 B Image) is labelled with that Image and re-measured or marked "to re-measure" (memory proc-20260903-figure-correction-must-grep-every-occurrence-not-just-remeasure);
   - bss-only items (for example `LOG_BUF_SHIFT`, whose buffer is bss) are not file savings unless the table shows Image bytes;
+  - *(amended after review)* zero-filled or bss-like items (for example the printk ring's `_printk_rb_static_*` arrays) use a measured gzip marginal, not the ratio; the other candidates may use the ratio without that zero-filled ring, 975,523 ÷ (1,907,372 − 409,600) ≈ 0.651;
   - nothing may contradict a settled decision: boot messages stay (#4), so `PRINTK=n` is listed only as a stretch note, never among the ten; the 8250 console, `BINFMT_FLAT` and the initramfs stay;
   - the notes state that the savings overlap and do not add up exactly.
 - **AC-Doc (reviewer).** The `breakdown.sh` header and `kernel/README.md` state the method, the error rows and how to run it. `tests/README.md` lists `test-breakdown.sh` with its run lines (plain, and `KERNEL_REAL_BUILD=1` with the volume).
