@@ -1,7 +1,9 @@
-// Our own kernel and tree run the packed initramfs's /init (issues #48, #52 and #53), in the Node runner's machine() and in the
-// stage-1 page, and the two logs are the same text. /init starts the stub shell /bin/sh, which prints `stub sh`, makes an
-// orphan, waits until init has reaped it, prints `reaped` and exits; init starts it again, so the console shows the pair
-// `stub sh` / `reaped` over and over and the kernel never panics. Opt-in: KERNEL_BOOT=1 (each boot is about 30 s, and make test
+// Our own kernel and tree run the packed initramfs's /init and our shell (issues #48, #52, #53 and #54), in the Node runner's
+// machine() and in the stage-1 page, and the two consoles show the same text. /init starts /bin/sh, which prompts with `# `;
+// the tests type eight commands at it, each only after the prompt before it has appeared: a builtin, a `;` list, a command that
+// does not exist, a nested shell that inherits the working directory, the nested shell's exit status, init's respawn of the shell
+// after `exit`, and the new shell's own working directory. The Node boot pushes the bytes the page's send() queues (Enter is CR),
+// the page boot presses the keys through its keydown handler. Opt-in: KERNEL_BOOT=1 (each boot is about 30 s, and make test
 // never builds a kernel). With it set, a missing build/kernel/Image or build/kernel/initramfs.cpio fails with the hint
 // `make kernel`, a missing build/userland/init.flt or sh.flt with `make userland` and a missing build/dts/machine.dtb with
 // `make dtb`; the page test also needs terser, with pack-page.mjs's rule (fails in the container, skipped on a host). The
@@ -40,9 +42,18 @@ const MARKERS = [
   'Run /init as init process',
 ];
 const FORBIDDEN = ['No working init found', 'Failed to execute', 'unable to open an initial console', 'Run /sbin/init', 'Kernel panic'];
-const PAIRS = 3;
-const REAPED = /^reaped\r?\n/gm;
-const STUB_LINES = ['stub sh', 'reaped'];
+
+// Each command and what the console shows from the prompt it was typed at to the next prompt, with CR removed.
+const SESSION = [
+  ['echo ok', 'echo ok\nok\n# '],
+  ['cd /tmp; pwd', 'cd /tmp; pwd\n/tmp\n# '],
+  ['nosuch', 'nosuch\nnosuch: not found\n# '],
+  ['sh', 'sh\n# '],
+  ['pwd', 'pwd\n/tmp\n# '],
+  ['exit 3', 'exit 3\n[exit 3]\n# '],
+  ['exit', 'exit\n# '],
+  ['pwd', 'pwd\n/\n# '],
+];
 
 const GUARD_STEPS = 1e9;
 const GUARD_CALLBACKS = 100000;
@@ -52,7 +63,7 @@ let nodeBytes = null;
 let pageText = null;
 
 const tail = (s) => s.slice(-2048);
-const reaped = (text) => (text.match(REAPED) || []).length;
+const noCR = (s) => s.replace(/\r/g, '');
 
 function need(path, make) { assert.ok(existsSync(path), `${path} missing: run \`make ${make}\``); }
 function needInputs() { need(IMAGE, 'kernel'); need(DTB, 'dtb'); }
@@ -88,12 +99,8 @@ function assertNoFailure(text, what) {
   for (const f of FORBIDDEN) assert.ok(!text.includes(f), `${what}: the log has ${JSON.stringify(f)}; last 2 KB:\n${tail(text)}`);
 }
 
-// After init is started, the whole lines `stub sh` and `reaped` alternate, starting with `stub sh`: the next shell is
-// started only after the last one is gone, and the orphan it made has been reaped before it says so.
-function assertPairs(text, what) {
-  const lines = text.slice(text.indexOf(MARKERS[MARKERS.length - 1])).split(/\r?\n/).filter((l) => STUB_LINES.includes(l));
-  const want = Array.from({ length: 2 * PAIRS }, (_, i) => STUB_LINES[i % 2]);
-  assert.deepStrictEqual(lines.slice(0, want.length), want, `${what}: the stub lines after init starts; last 2 KB:\n${tail(text)}`);
+function assertNoStub(text, what) {
+  for (const f of ['stub sh', 'reaped']) assert.ok(!text.includes(f), `${what}: the log has ${JSON.stringify(f)}, so the stub shell ran; last 2 KB:\n${tail(text)}`);
 }
 
 const gate = (name, fn) => (OPT_IN ? test(name, OPTS, fn) : test(name, { skip: SKIP }, fn));
@@ -122,27 +129,39 @@ gate('the whole initramfs archive is stored uncompressed inside the kernel Image
   assert.ok(at >= 0, 'the archive bytes do not occur in build/kernel/Image');
 });
 
-gate('the Node runner boots our kernel and tree: every log marker in order, then /init starts the stub shell three times, stub sh and reaped alternating, and there is no panic', (t) => {
+gate('the Node runner boots our kernel and tree to our shell and runs eight typed commands: every log marker in order, each command prints its text and the next prompt, and there is no panic', (t) => {
   needInputs();
   const out = [];
   const m = machine(new Uint8Array(readFileSync(IMAGE)), new Uint8Array(readFileSync(DTB)), (b) => out.push(b));
   const text = () => Buffer.from(out).toString('latin1');
+  const since = (from) => noCR(Buffer.from(out.slice(from)).toString('latin1'));
   const started = Date.now();
-  while (reaped(text()) < PAIRS) {
-    assert.ok(m.steps < GUARD_STEPS, `fewer than ${PAIRS} whole reaped lines after ${m.steps} steps; last 2 KB:\n${tail(text())}`);
-    assert.strictEqual(m.stopped, 0, `the guest stopped (0x${m.stopped.toString(16)}) before ${PAIRS} reaped lines; last 2 KB:\n${tail(text())}`);
-    m.run(CHUNK);
-  }
-  t.diagnostic(`steps to the third reaped line: ${m.steps}; wall ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  const runUntil = (done, what) => {
+    while (!done()) {
+      assert.ok(m.steps < GUARD_STEPS, `no ${what} after ${m.steps} steps; last 2 KB:\n${tail(text())}`);
+      assert.strictEqual(m.stopped, 0, `the guest stopped (0x${m.stopped.toString(16)}) before ${what}; last 2 KB:\n${tail(text())}`);
+      m.run(CHUNK);
+    }
+  };
+  const afterInit = () => { const all = text(), at = all.indexOf(MARKERS[MARKERS.length - 1]); return at < 0 ? '' : all.slice(at); };
+  runUntil(() => afterInit().endsWith('# '), 'first shell prompt after init starts');
+  const firstPrompt = m.steps;
+  SESSION.forEach(([cmd, want], k) => {
+    const from = out.length;
+    m.rx.push(...Buffer.from(`${cmd}\r`, 'latin1'));
+    runUntil(() => since(from).endsWith('# '), `prompt after C${k + 1} ${JSON.stringify(cmd)}`);
+    assert.strictEqual(since(from), want, `C${k + 1} ${JSON.stringify(cmd)}; last 2 KB:\n${tail(text())}`);
+  });
+  t.diagnostic(`steps to the first prompt: ${firstPrompt}; to the last prompt: ${m.steps}; wall ${((Date.now() - started) / 1000).toFixed(1)} s`);
   const log = text();
   nodeBytes = Uint8Array.from(out);
   assertInOrder(log, 'Node boot');
-  assertPairs(log, 'Node boot');
   assertNoFailure(log, 'Node boot');
+  assertNoStub(log, 'Node boot');
   assert.strictEqual(m.stopped, 0);
 });
 
-gatePage('the packed page boots our kernel and tree, shows the stub shell three times without a panic, and F8 shows the boot timeline on it', async (t) => {
+gatePage('the packed page boots our kernel and tree to our shell, runs the eight commands typed through its keydown handler, and F8 shows the boot timeline on it', async (t) => {
   needInputs();
   const dir = mkdtempSync(join(tmpdir(), 'kernel-boot-'));
   const outFile = join(dir, 'linux.html');
@@ -158,20 +177,31 @@ gatePage('the packed page boots our kernel and tree, shows the stub shell three 
       const text = () => page.pre.textContent;
       const where = () => `last 2 KB of the page:\n${tail(text())}`;
       const started = Date.now();
-      await page.wait(() => page.live !== null || reaped(text()) >= PAIRS, 'the page scheduled its first batch');
-      let calls = 0;
-      while (reaped(text()) < PAIRS) {
-        assert.ok(calls++ < GUARD_CALLBACKS, `${GUARD_CALLBACKS} callbacks ran before ${PAIRS} reaped lines; ${where()}`);
-        assert.ok(page.live, `the page left nothing scheduled before ${PAIRS} reaped lines; ${where()}`);
-        page.fire();
-      }
-      t.diagnostic(`callbacks to the third reaped line: ${calls}; wall ${((Date.now() - started) / 1000).toFixed(1)} s`);
-      assertPairs(text(), 'page');
-      assertNoFailure(text(), 'page');
-      pageText = text();
+      const pump = async (done, what) => {
+        await page.wait(() => page.live !== null || done(), `the page scheduled something for ${what}`);
+        for (let calls = 0; !done(); calls++) {
+          assert.ok(calls < GUARD_CALLBACKS, `${GUARD_CALLBACKS} callbacks ran before ${what}; ${where()}`);
+          assert.ok(page.live, `the page left nothing scheduled before ${what}; ${where()}`);
+          page.fire();
+        }
+      };
+      await pump(() => text().endsWith('\n# '), 'the first shell prompt');
+      t.diagnostic(`wall to the first prompt: ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
       const onkeydown = page.ctx.onkeydown;
       assert.strictEqual(typeof onkeydown, 'function', 'the page set no onkeydown');
+      for (const [k, [cmd, want]] of SESSION.entries()) {
+        const t0 = text();
+        const keys = [...cmd, 'Enter'];
+        let prevented = 0;
+        for (const key of keys) onkeydown({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: () => { prevented++; } });
+        assert.strictEqual(prevented, keys.length, `C${k + 1}: a key of ${JSON.stringify(cmd)} was not cancelled`);
+        await pump(() => text() !== t0 && text().endsWith('\n# '), `the prompt after C${k + 1} ${JSON.stringify(cmd)}`);
+        assert.strictEqual(text(), t0 + want, `C${k + 1} ${JSON.stringify(cmd)}; ${where()}`);
+      }
+      assertNoFailure(text(), 'page');
+      pageText = text();
+
       const f8 = () => {
         const r = onkeydown({ key: 'F8', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault() {} });
         assert.notStrictEqual(r, false, 'F8: the handler returns false, which cancels the event');
@@ -197,14 +227,8 @@ gatePage('the packed page boots our kernel and tree, shows the stub shell three 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-gate('the page shows the same text as the Node log rendered by term(), each cut after its third reaped line', () => {
+gate('the page shows the same text as the Node log rendered by term(), both taken at the last prompt', () => {
   assert.notStrictEqual(nodeBytes, null, 'the Node boot test above did not finish, so there is no log to compare');
   assert.notStrictEqual(pageText, null, 'the page boot test above did not finish, so there is no page text to compare');
-  const cut = (lines, what) => {
-    let n = 0;
-    const i = lines.findIndex((l) => l === 'reaped' && ++n === PAIRS);
-    assert.ok(i >= 0, `${what} has no third reaped line`);
-    return lines.slice(0, i + 1).join('\n');
-  };
-  assert.strictEqual(cut(pageText.split('\n'), 'the page text'), cut(term()(nodeBytes), 'the Node log'));
+  assert.strictEqual(pageText, term()(nodeBytes));
 });
