@@ -236,6 +236,9 @@ const SCRIPT_C = [
   '> empty',
   'cat < f > g; cat g',
   'pwd > p',
+  'nosuch | echo hi',
+  'echo A > g2 | cat; cat g2',
+  'echo hi | cat < f',
 ];
 
 gated("0051 AC3 script C: pipes, redirections, failed redirections and the last stage's status give the expected output, files and modes", needRun, () => {
@@ -243,13 +246,13 @@ gated("0051 AC3 script C: pipes, redirections, failed redirections and the last 
   assert.deepEqual(runSh(`${SCRIPT_C.join('\n')}\n`, w), {
     status: 0,
     signal: null,
-    stdout: 'hi\na b\n<b>\nx\nx\ny\nz\n| < >> a>b\nb\nz\n',
+    stdout: 'hi\na b\n<b>\nx\nx\ny\nz\n| < >> a>b\nb\nz\nhi\nA\nz\n',
     stderr: '# # # # # # # # nosuch-56: not found\n# nodir/f: not found\n# nosuch-56: not found\nnosuch-56: not found\n'
-      + '# nosuch-56: not found\n# : not found\n# # [exit 4]\n# nosuch: not found\n# # # # ',
+      + '# nosuch-56: not found\n# : not found\n# # [exit 4]\n# nosuch: not found\n# # # # # # # ',
   });
-  assert.deepEqual(readdirSync(w).sort(), ['e', 'empty', 'f', 'g', 'p']);
+  assert.deepEqual(readdirSync(w).sort(), ['e', 'empty', 'f', 'g', 'g2', 'p']);
   const text = (n) => readFileSync(join(w, n), 'utf8');
-  assert.deepEqual([text('f'), text('g'), text('e'), text('empty'), text('p')], ['z\n', 'z\n', '', '', `${realpathSync(w)}\n`]);
+  assert.deepEqual([text('f'), text('g'), text('g2'), text('e'), text('empty'), text('p')], ['z\n', 'z\n', 'A\n', '', '', `${realpathSync(w)}\n`]);
   assert.equal(statSync(join(w, 'f')).mode & 0o777, 0o644);
 });
 
