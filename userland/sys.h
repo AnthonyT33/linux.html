@@ -169,6 +169,18 @@ static inline int scmp(const char *a, const char *b)
 
 static inline long put(int fd, const char *s) { return write(fd, s, slen(s)); }
 
+/* The tools' one error report, `<s>: failed` on fd 2, with no errno text; it
+ * returns the exit status 1, so a caller can write `r = fail(op)`. The fixed
+ * text is a counted write, not a second put: with one put call per program gcc
+ * inlines it instead of keeping an out-of-line copy (and its .eh_frame entry),
+ * which measured 60 to 120 B smaller per tool. */
+static inline int fail(const char *s)
+{
+    put(2, s);
+    write(2, ": failed\n", 9);
+    return 1;
+}
+
 /* _start: where the kernel begins a program. It is not a C function, because at
  * entry there is no return address and the arguments are on the stack, not in
  * registers. Both the ELF and the flat loader lay the stack out as:
