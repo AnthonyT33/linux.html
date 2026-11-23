@@ -33,6 +33,7 @@
 #define __NR_exit 93
 #define __NR_waitid 95
 #define __NR_syslog 116
+#define __NR_kill 129
 #define __NR_clone 220
 #define __NR_execve 221
 
@@ -117,6 +118,14 @@ static inline long waitid(int which, int id, void *info, int options)
 {
     return sc5(__NR_waitid, which, id, (long)info, options, 0);
 }
+/* waitid's first argument: P_ALL waits for any child (id is ignored). Its last:
+ * WEXITED reports children that have exited, and reaps them. */
+#define P_ALL 0
+#define WEXITED 4
+
+/* kill(pid, 0) sends nothing; it only checks that pid still exists (0), which
+ * holds until the process is reaped, then fails with -ESRCH (-3). */
+static inline long kill(int pid, int sig) { return sc2(__NR_kill, pid, sig); }
 
 /* __builtin_unreachable tells gcc the ecall never comes back, so exit can be
  * noreturn without a trailing loop that would cost bytes. */
