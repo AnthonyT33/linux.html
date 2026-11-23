@@ -5,8 +5,9 @@
 #
 #   docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh kernel/test-build.sh
 #
-# KERNEL_REAL_BUILD=1 also runs a real cold and warm kernel build (R1, R2): it
-# needs the network or a cached tarball, about 1.5 GB of space and minutes.
+# KERNEL_REAL_BUILD=1 also runs a real cold and warm kernel build and checks its
+# result (R1 to R5): it needs the network or a cached tarball, about 1.5 GB of
+# space and minutes.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 G="$(cd "$(mktemp -d)" && pwd -P)"
@@ -484,7 +485,24 @@ need "exit 0" exit0
 need "hello.txt is the original" cmp -s "$KB/src/hello.txt" "$G/hello.orig"
 fin
 
-# --- R1, R2: a real build, opt-in ------------------------------------------
+# --- B12 every option has a why-comment ------------------------------------
+# An option line is a CONFIG_X=v line or an exact not-set line; the line directly
+# above it must be a "#" or "# ..." comment that is not itself a not-set line.
+uncommented() {  # uncommented FILE: each option line whose line above is not a comment
+  tr -d '\r' < "$1" | awk '
+    function notset(x) { return x ~ /^# CONFIG_[A-Za-z0-9_]+ is not set$/ }
+    function comment(x) { return (x == "#" || x ~ /^# /) && !notset(x) }
+    function option(x) { return x ~ /^CONFIG_[A-Za-z0-9_]+=/ || notset(x) }
+    option($0) { n++; if (!comment(prev)) print "line " NR ": " $0 }
+    { prev = $0 }
+    END { if (!n) print "no option line found" }'
+}
+off="$(uncommented "$HERE/config.fragment")"
+t "B12 every option line of the committed fragment has a comment line directly above it"
+need "no option line without a comment directly above it: ${off:-none}" test -z "$off"
+fin
+
+# --- R1 to R5: a real build, opt-in ----------------------------------------
 if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   RT="$(cd "$(mktemp -d)" && pwd -P)"; RK="$RT/r/kernel"; mkdir -p "$RK" "$RT/kb"
   cp -p "$HERE/build.sh" "$HERE/fetch.sh" "$HERE/VERSION" "$HERE/config.fragment" "$RK/" 2>/dev/null
@@ -494,11 +512,14 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
     rrc=$?
   }
   rrun
-  t "R1 cold real build: an RV32 no-MMU M-mode Image"
+  t "R1 cold real build: an RV32 no-MMU M-mode Image with the wanted options"
   need "exit 0" test "$rrc" -eq 0
   need "Image is not empty" nonempty "$RT/r/build/kernel/Image"
-  # No assertion about the link address: 6.18 has no CONFIG_PAGE_OFFSET here (the no-MMU kernel links at 0 unless PHYS_RAM_BASE_FIXED is set), and choosing it is #46's concern.
-  for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y'; do
+  for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y' \
+           'CONFIG_PHYS_RAM_BASE_FIXED=y' 'CONFIG_PHYS_RAM_BASE=0x80000000' 'CONFIG_CLINT_TIMER=y' \
+           'CONFIG_PRINTK=y' 'CONFIG_TTY=y' 'CONFIG_SERIAL_8250=y' 'CONFIG_SERIAL_8250_CONSOLE=y' \
+           'CONFIG_SERIAL_OF_PLATFORM=y' 'CONFIG_SERIAL_EARLYCON=y' 'CONFIG_BLK_DEV_INITRD=y' \
+           'CONFIG_BINFMT_FLAT=y'; do
     need "config has $l" hasline "$RT/r/build/kernel/config" "$l"
   done
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
@@ -514,9 +535,39 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   need "Image identical to the cold build's" cmp -s "$RT/Image1" "$RT/r/build/kernel/Image"
   fin
   echo "  warm: $(tail -n 1 "$RT/o")"
+
+  # 0x80000000 is where our machine's RAM starts: emulator/memory.js RAM_BASE, and the reference tree's memory@80000000.
+  startsyms="$(awk '$3 == "_start"' "$RT/kb/out/System.map")"
+  t "R3 the kernel is linked at the RAM base: exactly one _start, at 80000000"
+  need "exactly one _start line (got: ${startsyms:-none})" same "$(printf '%s\n' "$startsyms" | grep -c .)" 1
+  need "its address is 80000000 (got: ${startsyms:-none})" same "${startsyms%% *}" 80000000
+  fin
+
+  readelf_bin=riscv32-buildroot-linux-uclibc-readelf
+  command -v "$readelf_bin" >/dev/null 2>&1 || readelf_bin=readelf
+  flags="$("$readelf_bin" -h "$RT/kb/out/vmlinux" 2>&1 | grep 'Flags:')"
+  t "R4 modules, networking, the block layer, C and relocation are off, and vmlinux has no RVC flag"
+  for sym in MODULES NET BLOCK RISCV_ISA_C RELOCATABLE; do
+    need "config has no CONFIG_$sym= line" test -z "$(grep "^CONFIG_$sym=" "$RT/r/build/kernel/config")"
+  done
+  need "readelf prints a Flags line (got: ${flags:-none})" test -n "$flags"
+  need "the Flags line has no RVC (got: $flags)" test -z "$(printf '%s\n' "$flags" | grep RVC)"
+  fin
+
+  # Same temp dir, last: a fragment change keeps the tree, and the check stops the run before make Image.
+  t "R5 a dropped dependency is flagged on the real Kconfig and no Image is built"
+  need "the real fragment has the CONFIG_TTY=y line to drop" hasline "$RK/config.fragment" "CONFIG_TTY=y"
+  grep -vxF 'CONFIG_TTY=y' "$RK/config.fragment" > "$RT/frag.notty"
+  cp "$RT/frag.notty" "$RK/config.fragment"
+  rrun
+  need "non-zero exit, not a timeout (rc $rrc)" test "$rrc" -ne 0 -a "$rrc" -ne 124
+  need "names CONFIG_SERIAL_8250=y as not in the final .config" hasline "$RT/o" "build.sh: config.fragment: CONFIG_SERIAL_8250=y not in final .config"
+  need "no '  CC ' line: make Image never ran" test -z "$(grep '^  CC ' "$RT/o")"
+  need "build/kernel/Image does not exist" nofile "$RT/r/build/kernel/Image"
+  fin
   rm -rf "$RT"
 else
-  echo "SKIP R1, R2 (real build; set KERNEL_REAL_BUILD=1)"
+  echo "SKIP R1, R2, R3, R4, R5 (real build; set KERNEL_REAL_BUILD=1)"
 fi
 
 rm -rf "$G"
