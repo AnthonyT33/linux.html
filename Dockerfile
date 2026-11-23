@@ -96,6 +96,9 @@ ENV PATH="/opt/riscv32-nommu/bin:${PATH}"
 #                     5.8, new enough for the --riscv branch filter (needs 5.6+).
 #   device-tree-compiler   dtc, turns our .dts hardware description into a .dtb.
 #   qemu-system-misc  Debian ships qemu-system-riscv32 inside this package.
+#   qemu-user         qemu-riscv32 runs one RV32 Linux program on the host's
+#                     kernel, so tests/sys.test.mjs can check userland/sys.h
+#                     without booting a machine.
 #   ca-certificates   so later layers can download over HTTPS.
 #   flex, bison       build Kconfig's parser: `make tinyconfig` fails without
 #                     them. (bc, which kbuild also runs, is in the Buildroot
@@ -116,6 +119,7 @@ RUN apt-get update \
       libelf-dev \
       libssl-dev \
       qemu-system-misc \
+      qemu-user \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*
 

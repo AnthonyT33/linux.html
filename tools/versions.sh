@@ -29,6 +29,7 @@ show cpio       cpio --version
 show xz         xz --version
 show dtc        dtc --version
 show qemu-rv32  qemu-system-riscv32 --version
+show qemu-user  qemu-riscv32 --version
 show node       node --version
 show terser     terser --version
 show flex       flex --version
