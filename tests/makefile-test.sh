@@ -26,9 +26,11 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb userland; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel dtb userland; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
+line="$(grep -E "^ *ref-html +[A-Za-z]" "$T/help")"
+case "$line" in *"linux-ref.html"*) ok "help: the ref-html line names linux-ref.html";; *) bad "help: the ref-html line names linux-ref.html (got: $line)";; esac
 
 # --- test makes the reference inputs itself, with no gcc, and runs the boot test ----------
 # The zip and the three sources may stay cached (no network needed then); Image, the built emulator and the DTB are removed.
@@ -73,6 +75,17 @@ if inside size KERNEL="$T/kernel4k" DTB=build/dts/ref.dtb > "$T/size2" 2>&1; the
 else bad "make size KERNEL=<4,096-byte file> exits 0"; fi
 grep -q '^image: 4096$' "$T/size2" && grep -Eq '^cap margin: [0-9]+$' "$T/size2" && ok "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin" || bad "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin"
 
+# --- ref-html packs the reference pair into linux-ref.html and leaves linux.html alone -------------
+# Runs on the reference inputs and $T/first.html left by the blocks above, before the clean block deletes build/.
+rm -f linux-ref.html
+printf 'sentinel' > linux.html
+printf 'sentinel' > "$T/sentinel"
+inside ref-html > "$T/refhtml" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && ok "make ref-html exits 0 although the page is over the cap" || bad "make ref-html exits 0 although the page is over the cap (exit $rc)"
+cmp -s linux-ref.html "$T/first.html" && ok "make ref-html writes linux-ref.html byte-identical to the reference pack" || bad "make ref-html writes linux-ref.html byte-identical to the reference pack"
+{ [ -f linux-ref.html ] && [ -n "$(total_of "$T/refhtml")" ] && [ "$(total_of "$T/refhtml")" = "$(wc -c < linux-ref.html | tr -d ' ')" ]; } && ok "make ref-html prints a total equal to the size of linux-ref.html" || bad "make ref-html prints a total equal to the size of linux-ref.html (printed '$(total_of "$T/refhtml")')"
+{ [ -f linux-ref.html ] && cmp -s linux.html "$T/sentinel"; } && ok "make ref-html leaves linux.html untouched" || bad "make ref-html leaves linux.html untouched"
+
 # --- the defaults are our kernel and tree -------------------------------------------
 # This runs before the clean block, which deletes build/kernel/. Without a built kernel it is skipped, which counts as neither.
 if [ -f build/kernel/Image ]; then
@@ -91,6 +104,9 @@ mkdir -p build && : > build/x && : > linux.html
 inside clean > /dev/null 2>&1
 { [ ! -e build ] && [ ! -e linux.html ]; } && ok "make clean removes build/ and linux.html" || bad "make clean removes build/ and linux.html"
 inside clean > /dev/null 2>&1 && ok "make clean works when there is nothing to clean" || bad "make clean works when there is nothing to clean"
+mkdir -p build && : > linux-ref.html
+inside clean > /dev/null 2>&1
+[ ! -e linux-ref.html ] && ok "make clean removes linux-ref.html" || bad "make clean removes linux-ref.html"
 
 # --- host mode: docker run wrapper -------------------------------------------
 onhost test > /dev/null 2>&1
@@ -137,6 +153,16 @@ onhost ref-image > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/ref-image.sh"*) ok "host ref-image: runs tools/ref-image.sh";; *) bad "host ref-image: runs tools/ref-image.sh (got: $log)";; esac
 case "$log" in *"tools/ref-image.sh"*" -it "*|*" -it "*"tools/ref-image.sh"*) bad "host ref-image: is not interactive (got: $log)";; *"tools/ref-image.sh"*) ok "host ref-image: is not interactive";; *) bad "host ref-image: is not interactive (no run logged)";; esac
+
+# ref-html needs the reference inputs first, packs exactly the reference pair into linux-ref.html in one non-interactive run, and never touches linux.html or builds a kernel.
+rm -f "$T/docker.log"
+onhost ref-html > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+ri_line="$(grep -n 'tools/ref-image.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+rp_line="$(grep -nF 'linuxhtml-tools node tools/pack.js build/ref/Image build/dts/ref.dtb linux-ref.html' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+{ [ -n "$ri_line" ] && [ -n "$rp_line" ] && [ "$ri_line" -lt "$rp_line" ]; } && ok "host ref-html: tools/ref-image.sh runs before pack.js packs build/ref/Image and build/dts/ref.dtb into linux-ref.html" || bad "host ref-html: tools/ref-image.sh runs before pack.js packs build/ref/Image and build/dts/ref.dtb into linux-ref.html (ref-image line '$ri_line', pack line '$rp_line', log: $log)"
+{ [ -n "$log" ] && ! grep -q ' -it ' "$T/docker.log"; } && ok "host ref-html: is not interactive" || bad "host ref-html: is not interactive (got: $log)"
+{ [ -n "$log" ] && ! grep -q 'kernel/build.sh' "$T/docker.log" && ! grep -Eq 'pack\.js .* linux\.html *$' "$T/docker.log"; } && ok "host ref-html: runs no kernel/build.sh and never packs into linux.html" || bad "host ref-html: runs no kernel/build.sh and never packs into linux.html (got: $log)"
 
 # kernel builds in the lhtml-kernel volume (not the repo mount: Docker Desktop's case-insensitive mount would merge files whose names differ in case) and, like ref-image, never with -it.
 rm -f "$T/docker.log"
