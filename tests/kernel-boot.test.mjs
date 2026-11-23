@@ -1,13 +1,15 @@
-// Our own kernel and tree run the packed initramfs's /init and our shell (issues #48, #52, #53 and #54), in the Node runner's
+// Our own kernel and tree run the packed initramfs's /init and our shell (issues #48, #52 to #55), in the Node runner's
 // machine() and in the stage-1 page, and the two consoles show the same text. /init starts /bin/sh, which prompts with `# `;
-// the tests type eight commands at it, each only after the prompt before it has appeared: a builtin, a `;` list, a command that
+// the tests type fourteen commands at it, each only after the prompt before it has appeared: a builtin, a `;` list, a command that
 // does not exist, a nested shell that inherits the working directory, the nested shell's exit status, init's respawn of the shell
-// after `exit`, and the new shell's own working directory. The Node boot pushes the bytes the page's send() queues (Enter is CR),
-// the page boot presses the keys through its keydown handler. Opt-in: KERNEL_BOOT=1 (each boot is about 30 s, and make test
-// never builds a kernel). With it set, a missing build/kernel/Image or build/kernel/initramfs.cpio fails with the hint
-// `make kernel`, a missing build/userland/init.flt or sh.flt with `make userland` and a missing build/dts/machine.dtb with
-// `make dtb`; the page test also needs terser, with pack-page.mjs's rule (fails in the container, skipped on a host). The
-// archive is parsed here as newc, never read through the build's own listing.
+// after `exit`, the new shell's own working directory, and then the tools: mkdir, ls over two directories, rm of /init (the one
+// regular file the guest has besides the tools), a failing rm that names both operands, cat reading the console until Ctrl-D, and
+// dmesg, whose text is the boot log and so is checked by shape, not compared as a string. The Node boot pushes the bytes the
+// page's send() queues (Enter is CR, Ctrl-D is 4), the page boot presses the keys through its keydown handler. Opt-in:
+// KERNEL_BOOT=1 (each boot is about 30 s, and make test never builds a kernel). With it set, a missing build/kernel/Image or
+// build/kernel/initramfs.cpio fails with the hint `make kernel`, a missing build/userland/<name>.flt (init, sh or a tool) with
+// `make userland` and a missing build/dts/machine.dtb with `make dtb`; the page test also needs terser, with pack-page.mjs's
+// rule (fails in the container, skipped on a host). The archive is parsed here as newc, never read through the build's own listing.
 //
 // The boots stop on text, never on a step count: step counts move with every kernel build. The guards only end a hang.
 // The tests run in file order and share two values: the Node boot's bytes (for the equality test) and the page's text.
@@ -26,6 +28,8 @@ const DTB = join(REPO, 'build', 'dts', 'machine.dtb');
 const ARCHIVE = join(REPO, 'build', 'kernel', 'initramfs.cpio');
 const INIT_FLT = join(REPO, 'build', 'userland', 'init.flt');
 const SH_FLT = join(REPO, 'build', 'userland', 'sh.flt');
+const TOOLS = ['cat', 'dmesg', 'ls', 'mkdir', 'rm'];
+const toolFlt = (name) => join(REPO, 'build', 'userland', `${name}.flt`);
 const V = /^KERNEL_VERSION=(.+)$/m.exec(readFileSync(join(REPO, 'kernel', 'VERSION'), 'utf8'))[1];
 const OPT_IN = process.env.KERNEL_BOOT === '1';
 const SKIP = 'opt-in: KERNEL_BOOT=1 (the inputs need `make kernel`, `make userland` and `make dtb`)';
@@ -43,7 +47,10 @@ const MARKERS = [
 ];
 const FORBIDDEN = ['No working init found', 'Failed to execute', 'unable to open an initial console', 'Run /sbin/init', 'Kernel panic'];
 
-// Each command and what the console shows from the prompt it was typed at to the next prompt, with CR removed.
+// Each command and what the console shows from the prompt it was typed at to the next prompt, with CR removed. A third item
+// is more keys typed right after the command's Enter (cat's input); a function in place of the text checks the shape of a
+// text that depends on the boot (dmesg).
+const CTRL_D = { key: 'd', ctrlKey: true };
 const SESSION = [
   ['echo ok', 'echo ok\nok\n# '],
   ['cd /tmp; pwd', 'cd /tmp; pwd\n/tmp\n# '],
@@ -53,7 +60,15 @@ const SESSION = [
   ['exit 3', 'exit 3\n[exit 3]\n# '],
   ['exit', 'exit\n# '],
   ['pwd', 'pwd\n/\n# '],
+  ['mkdir /tmp/d', 'mkdir /tmp/d\n# '],
+  ['ls /tmp /dev', 'ls /tmp /dev\nd\nconsole\n# '],
+  ['rm /init', 'rm /init\n# '],
+  ['rm /init /tmp/d', 'rm /init /tmp/d\n/init: failed\n/tmp/d: failed\n[exit 1]\n# '],
+  ['cat', 'cat\nhi\nhi\n# ', ['h', 'i', 'Enter', CTRL_D]],
+  ['dmesg', assertDmesgText],
 ];
+const bytesOf = (cmd, more = []) => Buffer.from(`${cmd}\r${more.map((k) => (k === 'Enter' ? '\r' : k === CTRL_D ? '\x04' : k)).join('')}`, 'latin1');
+const keyOf = (key) => ({ key: 'x', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...(typeof key === 'string' ? { key } : key) });
 
 const GUARD_STEPS = 1e9;
 const GUARD_CALLBACKS = 100000;
@@ -103,22 +118,38 @@ function assertNoStub(text, what) {
   for (const f of ['stub sh', 'reaped']) assert.ok(!text.includes(f), `${what}: the log has ${JSON.stringify(f)}, so the stub shell ran; last 2 KB:\n${tail(text)}`);
 }
 
+// What `dmesg` prints, as the console shows it from the typed command to the next prompt: the whole log, raw, so every line
+// starts with its <N> level prefix, the first record is the kernel's version banner, and the boot markers are in it in order.
+function assertDmesgText(got, what) {
+  assert.ok(got.startsWith('dmesg\n') && got.endsWith('\n# '), `${what}: the text is not dmesg's echo, its output and the prompt; last 2 KB:\n${tail(got)}`);
+  const log = got.slice('dmesg\n'.length, -'# '.length);
+  assert.ok(log.endsWith('\n'), `${what}: dmesg printed nothing, or a last line with no newline; last 2 KB:\n${tail(got)}`);
+  const lines = log.slice(0, -1).split('\n');
+  lines.forEach((l, i) => assert.match(l, /^<[0-9]+>/, `${what}: dmesg line ${i + 1} has no <N> prefix: ${JSON.stringify(l.slice(0, 80))}`));
+  assert.ok(lines[0].replace(/^<[0-9]+>/, '').startsWith(`Linux version ${V}`), `${what}: dmesg's first line is ${JSON.stringify(lines[0].slice(0, 80))}`);
+  assertInOrder(log, `${what} dmesg`);
+}
+
 const gate = (name, fn) => (OPT_IN ? test(name, OPTS, fn) : test(name, { skip: SKIP }, fn));
 const gatePage = (name, fn) => (OPT_IN ? needsTerser(name, OPTS, fn) : test(name, { skip: SKIP }, fn));
 
-gate('the initramfs archive holds exactly dev, dev/console, init, bin, bin/sh, proc and tmp with fixed owners, times and modes, init is init.flt and bin/sh is sh.flt', () => {
+gate('the initramfs archive holds exactly dev, dev/console, init, bin, bin/sh, the five tools, proc and tmp with fixed owners, times and modes, init is init.flt, bin/sh is sh.flt and each tool is its .flt', () => {
   need(ARCHIVE, 'kernel');
   need(INIT_FLT, 'userland');
   need(SH_FLT, 'userland');
+  for (const name of TOOLS) need(toolFlt(name), 'userland');
   const buf = readFileSync(ARCHIVE);
   assert.strictEqual(buf.toString('latin1', 0, 6), '070701', 'the archive does not start with the newc magic');
   const entries = newcEntries(buf);
   assert.deepStrictEqual(entries.map((e) => [e.name, e.mode.toString(8)]),
-    [['dev', '40755'], ['dev/console', '20600'], ['init', '100755'], ['bin', '40755'], ['bin/sh', '100755'], ['proc', '40755'], ['tmp', '41777']]);
+    [['dev', '40755'], ['dev/console', '20600'], ['init', '100755'], ['bin', '40755'], ['bin/sh', '100755'],
+      ...TOOLS.map((name) => [`bin/${name}`, '100755']), ['proc', '40755'], ['tmp', '41777']]);
   assert.strictEqual(entries[1].rdev, '5:1', 'dev/console is not character device 5:1');
   assert.deepStrictEqual(entries.map((e) => [e.name, e.uid, e.gid, e.mtime]), entries.map((e) => [e.name, 0, 0, 0]));
-  assert.ok(entries[2].data.equals(readFileSync(INIT_FLT)), `init is ${entries[2].data.length} bytes and differs from build/userland/init.flt`);
-  assert.ok(entries[4].data.equals(readFileSync(SH_FLT)), `bin/sh is ${entries[4].data.length} bytes and differs from build/userland/sh.flt`);
+  const data = (name) => entries.find((e) => e.name === name).data;
+  assert.ok(data('init').equals(readFileSync(INIT_FLT)), `init is ${data('init').length} bytes and differs from build/userland/init.flt`);
+  assert.ok(data('bin/sh').equals(readFileSync(SH_FLT)), `bin/sh is ${data('bin/sh').length} bytes and differs from build/userland/sh.flt`);
+  for (const name of TOOLS) assert.ok(data(`bin/${name}`).equals(readFileSync(toolFlt(name))), `bin/${name} is ${data(`bin/${name}`).length} bytes and differs from build/userland/${name}.flt`);
 });
 
 gate('the whole initramfs archive is stored uncompressed inside the kernel Image', (t) => {
@@ -129,7 +160,7 @@ gate('the whole initramfs archive is stored uncompressed inside the kernel Image
   assert.ok(at >= 0, 'the archive bytes do not occur in build/kernel/Image');
 });
 
-gate('the Node runner boots our kernel and tree to our shell and runs eight typed commands: every log marker in order, each command prints its text and the next prompt, and there is no panic', (t) => {
+gate('the Node runner boots our kernel and tree to our shell and runs fourteen typed commands: every log marker in order, each command prints its text and the next prompt, dmesg prints the boot log, and there is no panic', (t) => {
   needInputs();
   const out = [];
   const m = machine(new Uint8Array(readFileSync(IMAGE)), new Uint8Array(readFileSync(DTB)), (b) => out.push(b));
@@ -146,11 +177,14 @@ gate('the Node runner boots our kernel and tree to our shell and runs eight type
   const afterInit = () => { const all = text(), at = all.indexOf(MARKERS[MARKERS.length - 1]); return at < 0 ? '' : all.slice(at); };
   runUntil(() => afterInit().endsWith('# '), 'first shell prompt after init starts');
   const firstPrompt = m.steps;
-  SESSION.forEach(([cmd, want], k) => {
-    const from = out.length;
-    m.rx.push(...Buffer.from(`${cmd}\r`, 'latin1'));
+  SESSION.forEach(([cmd, want, more], k) => {
+    const from = out.length, before = m.steps;
+    m.rx.push(...bytesOf(cmd, more));
     runUntil(() => since(from).endsWith('# '), `prompt after C${k + 1} ${JSON.stringify(cmd)}`);
-    assert.strictEqual(since(from), want, `C${k + 1} ${JSON.stringify(cmd)}; last 2 KB:\n${tail(text())}`);
+    if (typeof want === 'function') {
+      want(since(from), `C${k + 1} ${JSON.stringify(cmd)}`);
+      t.diagnostic(`steps for C${k + 1} ${JSON.stringify(cmd)}: ${m.steps - before}`);
+    } else assert.strictEqual(since(from), want, `C${k + 1} ${JSON.stringify(cmd)}; last 2 KB:\n${tail(text())}`);
   });
   t.diagnostic(`steps to the first prompt: ${firstPrompt}; to the last prompt: ${m.steps}; wall ${((Date.now() - started) / 1000).toFixed(1)} s`);
   const log = text();
@@ -161,7 +195,7 @@ gate('the Node runner boots our kernel and tree to our shell and runs eight type
   assert.strictEqual(m.stopped, 0);
 });
 
-gatePage('the packed page boots our kernel and tree to our shell, runs the eight commands typed through its keydown handler, and F8 shows the boot timeline on it', async (t) => {
+gatePage('the packed page boots our kernel and tree to our shell, runs the fourteen commands typed through its keydown handler, and F8 shows the boot timeline on it', async (t) => {
   needInputs();
   const dir = mkdtempSync(join(tmpdir(), 'kernel-boot-'));
   const outFile = join(dir, 'linux.html');
@@ -190,14 +224,17 @@ gatePage('the packed page boots our kernel and tree to our shell, runs the eight
 
       const onkeydown = page.ctx.onkeydown;
       assert.strictEqual(typeof onkeydown, 'function', 'the page set no onkeydown');
-      for (const [k, [cmd, want]] of SESSION.entries()) {
+      for (const [k, [cmd, want, more]] of SESSION.entries()) {
         const t0 = text();
-        const keys = [...cmd, 'Enter'];
+        const keys = [...cmd, 'Enter', ...(more ?? [])];
         let prevented = 0;
-        for (const key of keys) onkeydown({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: () => { prevented++; } });
+        for (const key of keys) onkeydown({ ...keyOf(key), preventDefault: () => { prevented++; } });
         assert.strictEqual(prevented, keys.length, `C${k + 1}: a key of ${JSON.stringify(cmd)} was not cancelled`);
         await pump(() => text() !== t0 && text().endsWith('\n# '), `the prompt after C${k + 1} ${JSON.stringify(cmd)}`);
-        assert.strictEqual(text(), t0 + want, `C${k + 1} ${JSON.stringify(cmd)}; ${where()}`);
+        if (typeof want === 'function') {
+          assert.ok(text().startsWith(t0), `C${k + 1} ${JSON.stringify(cmd)}: the text no longer starts with what was there before; ${where()}`);
+          want(text().slice(t0.length), `C${k + 1} ${JSON.stringify(cmd)}`);
+        } else assert.strictEqual(text(), t0 + want, `C${k + 1} ${JSON.stringify(cmd)}; ${where()}`);
       }
       assertNoFailure(text(), 'page');
       pageText = text();
