@@ -63,6 +63,8 @@ make help         # list every target
 
 `make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. They default to our own kernel and tree (`build/kernel/Image`, `build/dts/machine.dtb`); `make` compiles the tree but never builds the kernel, so run `make kernel` first. To pack the reference kernel (the one with a login) into its own page, run `make ref-html`: it fetches the reference inputs itself and writes `linux-ref.html`, which is over the cap. To pack other inputs into `linux.html`, pass `KERNEL=` and `DTB=` paths under the repo to `make`.
 
+The size report ends with a table: one row per component (kernel, user programs, DTB, emulator, inspector, page and unpacker, total) with its raw, compressed-alone and in-file bytes, its budget from `docs/design.md` and the margin. The budgets are informative; only the 1,048,576-byte cap fails `make size`. How the one compressed stream is split between its parts is described in `tools/README.md`.
+
 On a Windows host with Git Bash, run a target inside the container instead, for example:
 
 ```
