@@ -51,8 +51,11 @@ done
 export SOURCE_DATE_EPOCH=0
 "$CC" $B -Wl,-u,_GLOBAL_OFFSET_TABLE_ '-Wl,-elf2flt=-r -s 8192' "$@"
 
+# Each refusal deletes $out: make would otherwise see a fresh file and treat
+# the next run as up to date, so a refused binary would build "successfully".
 "$FLTHDR" -p "$out" | grep -q 'Has-PIC-GOT' || {
   echo "flatcc.sh: $out is not a GOT-PIC flat binary" >&2
+  rm -f "$out"
   exit 1
 }
 
@@ -74,5 +77,6 @@ od -An -v -tu4 --endian=little -j"$1" -N$(($2 - $1)) "$out" | awk -v end="$3" '
     exit 1
   }' || {
   echo "flatcc.sh: $out: GOT walk fails (no -1 terminator, or an entry outside the program); the kernel would refuse it" >&2
+  rm -f "$out"
   exit 1
 }
