@@ -8,11 +8,14 @@
 //    decoder web/lzma.js and web/unpack.js, become one classic script. Every
 //    module comes after the ones it imports.
 // 2. Check that it compiles as a classic script, then minify it with terser.
-// 3. Payload: P = DTB then IMAGE, compressed once by `xz` with the chain XZ
-//    below (RISC-V BCJ, then LZMA2), then base64 with the padding dropped.
-//    It goes into the unpacker's string after minification, so the
-//    minifier never sees 2 MB of text.
-// 4. OUT = the template, with its script's content replaced by the result.
+// 3. Payload: X = DTB then IMAGE, compressed once by `xz` with the chain XZ
+//    below (RISC-V BCJ, then LZMA2), written one byte per character with
+//    four escapes (B), into a comment of the arrow function that replaces
+//    PAYLOAD (format and reasons in web/unpack.js). It goes in after
+//    minification and after SPLIT, so the minifier never sees the payload
+//    and no placeholder can be found inside it.
+// 4. OUT = the template, with its script's content replaced by the result,
+//    one character per byte, written as latin1 (the page is windows-1252).
 //    OUT is written once, at the end, so a failed build leaves it unchanged.
 //    Before that, tools/netcheck.js checks the template (its comments never
 //    reach OUT) and OUT's text (the inlined modules reach only OUT).
@@ -39,9 +42,11 @@
 // global. PAYLOAD and SPLIT are the unpacker's placeholders (web/unpack.js).
 //
 // Why terser: mangling needs a real parser and Node ships none; it is pinned
-// in the toolchain image (tools/terser). Why ascii_only: raw ESC and DEL
-// bytes would be HTML parse errors, so every output byte is printable ASCII
-// or LF. Why a string literal for the payload: see web/unpack.js.
+// in the toolchain image (tools/terser). Why ascii_only: outside the payload
+// and its table every byte stays printable ASCII or LF, so the page's
+// charset never changes what the code says (a raw 0x80 in a string would
+// read as U+20AC). The payload and the table are raw bytes on purpose: see
+// web/unpack.js.
 //
 // The report: eleven `label: N` lines, then a Markdown table, one row per
 // component, with raw, compressed-alone (xz with XZ of that part alone) and
@@ -52,8 +57,8 @@
 //   the kernel links it uncompressed). Otherwise the row is `-` and the
 //   kernel row is the whole Image.
 // - Payload split: with xz(x) the length of xz with XZ, G the `xz` line and B
-//   the `base64` line, the DTB costs d = G - xz(Image), the programs
-//   u = xz(Image) - xz(Image with the archive cut out), and the kernel the
+//   the `payload` line (the comment's body), the DTB costs d = G - xz(Image),
+//   the programs u = xz(Image) - xz(Image with the archive cut out), and the kernel the
 //   rest. In file, DTB = round(d*B/G), programs = round(u*B/G), and the kernel
 //   takes the remainder of B, so the column adds up to `total`.
 // - JavaScript rows: emulator and inspector are their lines (each minified
@@ -123,10 +128,15 @@ const xz = (input) => {
 };
 const image = readFileSync(IMAGE), dtb = readFileSync(DTB);
 const stream = xz(Buffer.concat([dtb, image]));
-const base64 = stream.toString('base64').replace(/=+$/, '');
-// SPLIT first: the payload itself may happen to contain the text "SPLIT".
-const script = minify(code).replaceAll('SPLIT', dtb.length).replace('PAYLOAD', `"${base64}"`);
-const file = template.slice(0, start) + script + template.slice(end), total = Buffer.byteLength(file);
+// The escape, on the stream as a latin1 string (one character per byte). The
+// lookbehind reads the stream's previous byte, as the contract says: replace
+// matches against the original text, not its own output.
+const payload = stream.toString('latin1').replace(/[\r*]|(?<=<)[/!]/g, (c) => '*' + String.fromCharCode(c.charCodeAt() + 64));
+const reverse = String.fromCharCode(0, ...Array.from({ length: 32 }, (_, i) => 128 + i));
+// SPLIT first: the payload itself may happen to contain the text "SPLIT". A
+// function replacement, because a string one would expand `$&` and the like.
+const script = minify(code).replaceAll('SPLIT', dtb.length).replace('PAYLOAD', () => `_=>/*${payload}*/"${reverse}"`);
+const file = template.slice(0, start) + script + template.slice(end), total = file.length;
 // The 12 KiB budget row. Alone, every top-level name would be unused and
 // dropped, so `machine` is retained. The 16 KiB inspector row is measured the
 // same way: the decoder alone.
@@ -135,8 +145,8 @@ const report = {
   image: image.length,
   dtb: dtb.length,
   xz: stream.length,
-  base64: base64.length,
-  code: script.length - base64.length,
+  payload: payload.length,
+  code: script.length - payload.length,
   emulator: emMin.length,
   inspector: inMin.length,
   html: total - script.length,
@@ -146,9 +156,9 @@ const report = {
 };
 
 // The table. Payload shares are marginal: what the one stream would lose
-// without the part, scaled from xz to base64 bytes. The kernel takes the
+// without the part, scaled from xz to payload bytes. The kernel takes the
 // remainder, so the in-file column adds up to the file exactly.
-const len = (x) => xz(x).length, B = base64.length, share = (x) => Math.round(x * B / stream.length);
+const len = (x) => xz(x).length, B = payload.length, share = (x) => Math.round(x * B / stream.length);
 const whole = len(image), dtbShare = share(stream.length - whole);
 let kernel = [image.length, whole, B - dtbShare], programs = ['-', '-', '-'];
 const cpioPath = join(dirname(IMAGE), 'initramfs.cpio'), cpio = existsSync(cpioPath) && readFileSync(cpioPath);
@@ -172,5 +182,5 @@ const table = ['| Component | Raw | Compressed alone | In file | Budget | Margin
   ...rows.map((r) => `| ${[...r, r[3] === '-' ? '-' : r[4] - r[3]].join(' | ')} |`)];
 
 offline(OUT, file);
-writeFileSync(OUT, file);
+writeFileSync(OUT, file, 'latin1');
 console.log(Object.entries(report).map(([k, v]) => `${k}: ${v}`).concat(table).join('\n'));
