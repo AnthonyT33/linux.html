@@ -6,11 +6,12 @@
 # objtree in the lhtml-kernel volume, so only /work (the repo) is stable.
 # The unpacker creates no parent directories, so a directory comes before what
 # is in it. There is no devtmpfs, so /dev/console is a static node: without it
-# the kernel cannot open a console for /init. /bin, /proc and /tmp are empty
-# mount points for init.
+# the kernel cannot open a console for /init. /bin holds the shell; /proc and
+# /tmp are empty mount points.
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
-file /init /work/build/userland/hello.flt 0755 0 0
+file /init /work/build/userland/init.flt 0755 0 0
 dir /bin 0755 0 0
+file /bin/sh /work/build/userland/sh.flt 0755 0 0
 dir /proc 0755 0 0
 dir /tmp 1777 0 0
