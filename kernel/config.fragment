@@ -84,6 +84,12 @@ CONFIG_BLK_DEV_INITRD=y
 # Pack our root filesystem into Image. Absolute: kbuild reads it from its
 # objtree in the volume, and every container run mounts the repo at /work.
 CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"
+# Unpacked files get the kernel's clock time, not the archive's mtime: that is
+# 0 for every entry (build.sh fixes the build time) and nothing here reads it.
+# Drops the utime calls and the deferred directory-mtime list. Only unpacking
+# changes; the archive's bytes do not depend on it. linux.html -317 B
+# (measured in #61).
+# CONFIG_INITRAMFS_PRESERVE_MTIME is not set
 # Uncompressed: the page compresses everything once. Named, because if RD_GZIP
 # (below) were ever turned back on, the choice would default to GZIP.
 CONFIG_INITRAMFS_COMPRESSION_NONE=y
