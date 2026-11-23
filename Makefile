@@ -10,12 +10,13 @@
 
 IMAGE ?= linuxhtml-tools
 
-# The kernel and device tree that `all` and `size` pack. Until Milestone 5 they
-# are the reference inputs `ref-image` makes. (IMAGE is the Docker image's
-# name, hence KERNEL.) On the host, an override must be a path under the repo,
-# because only the repo is mounted into the container.
-KERNEL ?= build/ref/Image
-DTB    ?= build/dts/ref.dtb
+# The kernel and device tree that `all` and `size` pack. Since Milestone 5 they
+# are our kernel and tree; run `make kernel` first. For the reference, pass
+# KERNEL=build/ref/Image DTB=build/dts/ref.dtb after `make ref-image`. (IMAGE is
+# the Docker image's name, hence KERNEL.) On the host, an override must be a
+# path under the repo, because only the repo is mounted into the container.
+KERNEL ?= build/kernel/Image
+DTB    ?= build/dts/machine.dtb
 
 # DOCKER is the common part of every host-side container run.
 # MSYS_NO_PATHCONV stops Git Bash on Windows rewriting /work into a Windows path.
@@ -45,7 +46,8 @@ OUTPUTS := build linux.html
 .PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
-all: ref-image ## Pack KERNEL and DTB into linux.html (tools/pack.js) and print its size report
+# Not `kernel`: that build takes minutes, so it stays a separate step.
+all: dtb ## Pack KERNEL (default build/kernel/Image, from make kernel) and DTB into linux.html and print its size report
 	@$(RUN) node tools/pack.js $(KERNEL) $(DTB) linux.html
 
 help: ## List the targets
