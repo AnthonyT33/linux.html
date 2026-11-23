@@ -84,3 +84,19 @@ Shell packed (#54, 2026-11-23): linux.html 985,344 B (+552 B vs #53; sh.flt 1,45
 Tools packed (#55, 2026-11-23): linux.html 985,996 B (+652 B vs #54), 62,580 B under the cap. Per binary: cat 440, dmesg 384, ls 504, mkdir 344, rm 344, sh 1,452, init 368 (hello 304, not packed). Packed programs 3,836 B of the 61,440 B budget.
 
 Pipes and redirection packed (#56, 2026-11-23): linux.html 986,318 B (+322 vs #55; sh.flt 1,992 B, +540), 62,258 B under the cap. Per binary: sh 1,992, cat 440, dmesg 384, ls 504, mkdir 344, rm 344, init 368. Packed programs 4,376 B of 61,440 B.
+
+## Milestone 7 baseline (#59, 2026-11-23)
+
+`make size` prints this table after the report lines (method in `tools/README.md`: each part is charged what the compressed stream would lose without it; budgets are informative, only the cap fails the build). Kernel built from 6.18.64 with our config and the initramfs of #56.
+
+| Component | Raw | Compressed alone | In file | Budget | Margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| kernel | 1907372 | 731642 | 975523 | 778240 | -197283 |
+| user programs | 6144 | 2210 | 2439 | 61440 | 59001 |
+| dtb | 1088 | 467 | 501 | 2048 | 1547 |
+| emulator | 4134 | 2152 | 4134 | 12288 | 8154 |
+| inspector | 1317 | 871 | 1317 | 16384 | 15067 |
+| page and unpacker | 2405 | - | 2405 | 10240 | 7835 |
+| total | - | - | 986319 | 1048576 | 62257 |
+
+The kernel is 197,283 B over its budget (778,240 B); the cap is met only because the budget for the emulator, inspector, page and programs is mostly unused. Cutting the kernel is the rest of Milestone 7.
