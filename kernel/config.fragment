@@ -95,6 +95,9 @@ CONFIG_INITRAMFS_COMPRESSION_NONE=y
 # CONFIG_RD_ZSTD is not set
 # No MMU means user programs are bFLT flat binaries.
 CONFIG_BINFMT_FLAT=y
+# No FDPIC ELF loader: every program we ship is bFLT. It is the only option
+# selecting ELFCORE, so that goes too. linux.html -4,624 B (measured in #61).
+# CONFIG_BINFMT_ELF_FDPIC is not set
 # Everything is built in; this also guards against a select turning it on.
 # CONFIG_MODULES is not set
 # No networking.
