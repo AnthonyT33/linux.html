@@ -95,7 +95,7 @@ By design:
 - **No MMU.** This is a no-MMU kernel (`uClinux` style) with no memory protection: a wild pointer in any program can corrupt the kernel or other programs. There is no `fork`, only `vfork`, and programs are flat binaries built with our own wrapper, not desktop Linux programs.
 - **One CPU, 64 MiB of RAM, no network, no graphics, no persistent disk.** The root filesystem is an in-memory initramfs; nothing you do survives a reload.
 - **Our own small userland** (own `init`, shell and a few tools), not BusyBox or a full distribution.
-- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about four times as many to reach its `# ` prompt (the count moves between kernel builds).
+- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel reaches its `# ` prompt in about 20 million (19.8 million measured in the boot test; the count moves between kernel builds).
 
 Today:
 
