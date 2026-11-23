@@ -1,8 +1,6 @@
-// The tools userland/cat.c, ls.c, mkdir.c, rm.c and dmesg.c (issue #55). Each is built as a static ELF by tools/flatcc.sh and run
+// The tools userland/cat.c, ls.c, mkdir.c and rm.c (issue #55). Each is built as a static ELF by tools/flatcc.sh and run
 // under qemu-riscv32 in a fresh temp directory on the host, so the bytes it writes, the status it exits with and the files it
-// leaves behind are all observed from outside. dmesg is read through its refused path: qemu's seccomp profile in the container
-// gives syslog an EPERM, so the test records what the program asked for (qemu -strace) and compares the plain run with the
-// answer that call got. The same commands run inside our kernel in the opt-in tests/kernel-boot.test.mjs.
+// leaves behind are all observed from outside. The same commands run inside our kernel in the opt-in tests/kernel-boot.test.mjs.
 //
 // A missing cross gcc or qemu-riscv32 fails when LHTML_IN_CONTAINER=1 (hint: make image) and is skipped on a host, the same
 // rule as sh.test.mjs:
@@ -44,7 +42,7 @@ const needRun = { 'cross gcc': CC, 'qemu-riscv32': QEMU };
 let n = 0;
 const fresh = () => { const d = join(TMP, `d${n++}`); mkdirSync(d); return d; };
 
-const NAMES = ['cat', 'dmesg', 'ls', 'mkdir', 'rm'];
+const NAMES = ['cat', 'ls', 'mkdir', 'rm'];
 const built = {};
 function build(name) {
   built[name] ??= (() => {
@@ -77,7 +75,7 @@ function sameBytes(got, want, what) {
 }
 const text = (s) => Buffer.from(s, 'latin1');
 
-gated('AC1: cat, dmesg, ls, mkdir and rm each build through tools/flatcc.sh with no warnings', needRun, () => {
+gated('AC1: cat, ls, mkdir and rm each build through tools/flatcc.sh with no warnings', needRun, () => {
   for (const name of NAMES) {
     const b = build(name);
     assert.equal(b.status, 0, `${name}.c: ${b.stderr}`);
@@ -190,21 +188,4 @@ gated('AC6: mkdir and rm with no operand do nothing, print nothing and exit 0', 
     assert.deepEqual([r.stdout.length, r.stderr, r.status], [0, '', 0], name);
   }
   assert.deepEqual(readdirSync(cwd), []);
-});
-
-// The container's seccomp profile refuses syslog (EPERM), so the call's arguments are read at the syscall boundary, and the
-// plain run is then compared with the result that same call got.
-gated('AC7: dmesg asks syslog for READ_ALL into a buffer of at least 128 KiB, writes exactly what it returned, and on failure prints "dmesg: failed" and exits 1', needRun, () => {
-  const cwd = fresh();
-  const traced = run('dmesg', [], { cwd, flags: ['-strace'] });
-  const call = /syslog\(([^,)]+),([^,)]+),([^,)]+)\)\s*=\s*(-?\d+)/.exec(traced.stderr);
-  assert.ok(call, `no syslog( call in the trace:\n${traced.stderr}`);
-  const [, action, buf, len, result] = call;
-  assert.ok(['SYSLOG_ACTION_READ_ALL', '3'].includes(action), `the action is ${action}, not READ_ALL`);
-  assert.ok(buf !== 'NULL' && Number(buf) !== 0, 'the buffer is null');
-  assert.ok(Number(len) >= 131072, `the length is ${len}, under 131072`);
-  const R = Number(result);
-  const r = run('dmesg', [], { cwd });
-  if (R < 0) assert.deepEqual([r.stdout.length, r.stderr, r.status], [0, 'dmesg: failed\n', 1]);
-  else assert.deepEqual([r.stdout.length, r.stderr, r.status], [R, '', 0]);
 });

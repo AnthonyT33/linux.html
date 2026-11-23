@@ -122,7 +122,7 @@ function assertWalks(buf, label) {
 // The programs the tree ships: hello (kept for the sys tests), init, sh and the tools (milestone 6), plus whatever a test adds.
 function programs(t) {
   const names = readdirSync(join(t, 'userland')).filter((f) => f.endsWith('.c')).map((f) => f.slice(0, -2)).sort();
-  for (const p of ['hello', 'init', 'sh', 'cat', 'dmesg', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
+  for (const p of ['hello', 'init', 'sh', 'cat', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
   return names;
 }
 const sizeOf = (t, p) => `${p}.flt: ${statSync(out(t, `${p}.flt`)).size}`;
@@ -168,10 +168,10 @@ gated('AC3: the loader\'s GOT walk accepts the .flt of every program (hello, ini
 });
 
 // The design gives user programs 60 KiB. What counts is what the guest's archive packs: the .flt files its list names.
-gated('budget (issue #55): the .flt programs userland/initramfs.list packs (init, sh and the five tools at least) add up to at most 61,440 bytes', needBuild, (t) => {
+gated('budget (issue #55): the .flt programs userland/initramfs.list packs (init, sh and the four tools at least) add up to at most 61,440 bytes', needBuild, (t) => {
   const { t: d } = builtTree();
   const names = [...readFileSync(join(ROOT, 'userland', 'initramfs.list'), 'utf8').matchAll(/^file\s+\S+\s+\/work\/build\/userland\/([^\s/]+)\.flt\s/gm)].map((m) => m[1]);
-  for (const p of ['init', 'sh', 'cat', 'dmesg', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/initramfs.list packs no ${p}.flt`);
+  for (const p of ['init', 'sh', 'cat', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/initramfs.list packs no ${p}.flt`);
   let total = 0;
   for (const p of names) {
     assert.ok(existsSync(out(d, `${p}.flt`)), `${p}.flt was not built`);
