@@ -71,7 +71,7 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 
 | Date | Change | Bytes saved |
 | --- | --- | --- |
-| | (none yet) | |
+| 2026-11-23 | Baseline table (#59), see above | 0 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 
@@ -99,4 +99,4 @@ Pipes and redirection packed (#56, 2026-11-23): linux.html 986,318 B (+322 vs #5
 | page and unpacker | 2405 | - | 2405 | 10240 | 7835 |
 | total | - | - | 986319 | 1048576 | 62257 |
 
-The kernel is 197,283 B over its budget (778,240 B); the cap is met only because the budget for the emulator, inspector, page and programs is mostly unused. Cutting the kernel is the rest of Milestone 7.
+The user-programs row exists only when `initramfs.cpio` sits beside the Image and its bytes occur inside it; otherwise the row is `-` and the kernel row covers the whole Image (reference kernel, test kernels). The kernel is 197,283 B over its budget (778,240 B). The cap is met because the 164 KiB reserve (167,936 B) and about 91,604 B of unused budget for the emulator, inspector, page and programs absorb it (167,936 + 91,604 - 197,283 = 62,257, the cap margin). The total is 1 B above the #56 figure (986,318) because the Image was rebuilt; `pack.js` gives identical bytes from the same Image. Cutting the kernel is the rest of Milestone 7.

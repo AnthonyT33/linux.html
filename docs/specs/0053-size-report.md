@@ -125,7 +125,7 @@ There is no persistent data, access control or audit trail, and PROJECT.md names
 | dtb share taken from gz(DTB) alone | R3 dtb (the gz(DTB) ≠ d precondition) | R2 |
 | shares scaled by 4/3, not B/G | none: under 1 B on any input | equivalent; accepted |
 | kernel rounded on its own instead of taking the remainder | R2 sum and R3 kernel, when the rounding differs | may survive on FA if the fractions happen to cancel |
-| archive cut at the wrong offset (last occurrence, off by one) | R4 kernel compressed alone, and R3 programs | |
+| archive cut at the wrong offset (off by one; last occurrence is equivalent on FA, accepted) | R4 kernel compressed alone, and R3 programs | |
 | archive looked up in the cwd, not IMAGE's directory | R1 (the row is `-`); M3 | |
 | archive used without checking that it occurs in IMAGE | R6 FS | R6 FN |
 | no archive printed as `0` instead of `-` | R6 | |

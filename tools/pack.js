@@ -58,7 +58,7 @@
 // - JavaScript rows: emulator and inspector are their lines (each minified
 //   alone, an approximation of its share of the one script), stored as
 //   plain text, so raw = in file. Page and unpacker is the rest of the file
-//   outside the payload, so it has no compressed-alone figure.
+//   outside the payload, the emulator and the inspector, so it has no compressed-alone figure.
 //
 // Why GNU gzip, not node:zlib: Node bundles Chromium's zlib fork, whose
 // level 9 is about 1.7% larger on the reference payload (1,587,997 B against
