@@ -30,6 +30,15 @@ CONFIG_PHYS_RAM_BASE=0x80000000
 # CONFIG_RELOCATABLE is not set
 # Guard: the timer, selected by the arch in M-mode.
 CONFIG_CLINT_TIMER=y
+# 100 ticks a second, not tinyconfig's 250. Our machine's mtime moves 1 per
+# step, so the guest runs at 1 MIPS, and HZ=250 leaves 4,000 steps per tick.
+# The tick handler (timekeeping, scheduler load averages, 64-bit math done in
+# software on RV32) used about 86% of them and often overran into the next
+# tick; with two or more runnable tasks, the tick set need_resched again
+# before each context switch finished, so no task ever got back to user mode
+# (init's shell never ran in 1e9 steps). 10,000 steps per tick boots /init in
+# about 18M steps and respawns the shell in about 0.4M (measured in #53).
+CONFIG_HZ_100=y
 # Keep boot messages, even in the 1 MiB build.
 CONFIG_PRINTK=y
 # The serial console and /dev/console need it.
@@ -42,8 +51,14 @@ CONFIG_SERIAL_8250_CONSOLE=y
 CONFIG_SERIAL_OF_PLATFORM=y
 # Guard: earlycon, selected by SERIAL_8250_CONSOLE.
 CONFIG_SERIAL_EARLYCON=y
-# Initramfs support (Milestone 6 supplies the archive).
+# Initramfs support; the archive is built in (the next two lines).
 CONFIG_BLK_DEV_INITRD=y
+# Pack our root filesystem into Image. Absolute: kbuild reads it from its
+# objtree in the volume, and every container run mounts the repo at /work.
+CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"
+# Uncompressed: the page compresses everything once, and with RD_GZIP on the
+# choice would otherwise default to GZIP.
+CONFIG_INITRAMFS_COMPRESSION_NONE=y
 # No MMU means user programs are bFLT flat binaries.
 CONFIG_BINFMT_FLAT=y
 # Everything is built in; this also guards against a select turning it on.

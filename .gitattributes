@@ -22,3 +22,5 @@ kernel/config.fragment text eol=lf
 *.bin binary
 # The page's size is measured in raw bytes, so a CRLF checkout would inflate it.
 *.html text eol=lf
+# sysnr.sh reads the number field of each __NR_ line; a CRLF checkout would make it "63" plus a carriage return.
+*.h          text eol=lf

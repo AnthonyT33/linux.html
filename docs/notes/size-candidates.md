@@ -100,3 +100,28 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 
 ## Kernel cut candidates found in #46 (for Milestone 7)
 Baseline Image 1,913,772 B raw, 731,786 B gzip. Default-y extras pulled in by TTY/EXPERT-hidden options: VT (selects INPUT, serio, PS/2 keyboard and mouse, HID), all seven `RD_*` initramfs decompressors with `DECOMPRESS_*`, `XZ_DEC` and its BCJ filters (only one is needed), `LOG_BUF_SHIFT=17`, legacy PTYs, `SERIAL_8250_16550A_VARIANTS`, `PRINTK` strings. Turning on `EXPERT` makes most of these settable.
+
+## Found in #52 (for Milestone 7)
+- All seven RD_* decompressors (and XZ_DEC) are unneeded now that the initramfs is uncompressed. Measured, not committed: raw Image 1,913,772 -> 1,799,084 (-114,688 B), gzip 731,859 -> 675,070 (-56,789 B).
+
+## Deferred in #53
+- /proc mount in init: PROC_FS is off, so the call (about 28 B) goes in with the slice that enables it.
+- Slower emulator mtime rate (less than 1 tick per step) instead of HZ_100: an emulator and size decision, possible M7 item. Would let HZ be raised again.
+- Trick: init shares one "/bin/sh" literal between argv[0] and the path (saves a string).
+
+## Deferred in #54
+- Signal-killed child shown as [exit S] (distinct format costs about 12 B); slash paths for external commands (no PATH search); cd error text reuses not found.
+- A bare exit status, status above 127, av size and console Ctrl-D have no tests (reviewer minor findings).
+
+## Found in #55 (for Milestone 7)
+- `-fno-asynchronous-unwind-tables -fno-unwind-tables` in tools/flatcc.sh drops the 40 B .eh_frame per program (about 280 B over seven programs, before 32 B text rounding).
+- One multi-call binary instead of five tools would save about 800 B (the issue asks for one .c per tool, so not done).
+- ps is out: CONFIG_PROC_FS is off.
+- Deferred behaviours: tools print one fixed `<operand>: failed` text; mkdir/rm with no operand do nothing; ls skips dot names and is unsorted; dmesg prints raw `<N>` prefixes (stripping them costs about 40 B); cat with no operand reports a stdin error as argv[0].
+- Test gap (reviewer, minor): mkdir mode 0775 vs 0777 is not distinguished at umask 002 (run M1 at umask 0); the budget test hard-codes the program list.
+
+## Findings from #56 (pipes and redirection)
+- Test-spec finding: rows C16 and C17 of the boot test attribute a failure to the same cause; P13 and P18 only check middle targets of a pipeline. Minor, left as is.
+- A failed `pipe2` leaves `pf` uninitialised on the first pipeline; the spec puts it out of scope (any behaviour except a hang), and no path hangs.
+- `tools.test AC2 K1` race: cat with operands exits before the test writes stdin (EPIPE from spawnSync). Re-run is green; fix would be to ignore EPIPE in that test.
+- Docker volume `lhtml-impl56` was created by the implementer; remove with `docker volume rm lhtml-impl56` when done.

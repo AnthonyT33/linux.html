@@ -7,7 +7,8 @@
 #
 # KERNEL_REAL_BUILD=1 also runs a real cold and warm kernel build and checks its
 # result (R1 to R5): it needs the network or a cached tarball, about 1.5 GB of
-# space and minutes.
+# space and minutes, and /work/build/userland/init.flt and sh.flt (make userland) because
+# the committed fragment packs the initramfs from /work/userland/initramfs.list.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 G="$(cd "$(mktemp -d)" && pwd -P)"
@@ -58,6 +59,13 @@ chmod +x "$G/merge_config.sh"
 # make stand-in: logs one normalised line per call, then acts on its one target.
 cat > "$G/bin/make" <<'EOF'
 #!/bin/sh
+# newc MODE NAME DATA: one cpio newc entry, the 110-byte header then name and data each padded to 4 bytes.
+newc() {
+  ns=$((${#2} + 1)); ds=${#3}
+  printf '070701%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x' 1 "$1" 0 0 1 0 "$ds" 0 0 0 0 "$ns" 0
+  printf '%s' "$2"; printf '\0'; head -c $(((4 - (110 + ns) % 4) % 4)) /dev/zero
+  printf '%s' "$3"; head -c $(((4 - ds % 4) % 4)) /dev/zero
+}
 dir=.; o=; arch=${ARCH-}; cross=${CROSS_COMPILE-}; target=; cnt=0; prev=; jobs=
 for a in "$@"; do
   if [ "$prev" = -C ]; then dir=$a; prev=; continue; fi
@@ -89,7 +97,9 @@ case $target in
   Image)
     sleep "${FAKE_SLEEP:-0}"
     mkdir -p "$o/arch/riscv/boot"
-    head -c 1234 /dev/zero | tr '\0' 'I' > "$o/arch/riscv/boot/Image";;
+    head -c 1234 /dev/zero | tr '\0' 'I' > "$o/arch/riscv/boot/Image"
+    mkdir -p "$o/usr"
+    { newc 0x41ed lhtml-a ""; newc 0x81a4 lhtml-b lhtml-data; newc 0 'TRAILER!!!' ""; } > "$o/usr/initramfs_data.cpio";;
 esac
 exit 0
 EOF
@@ -213,6 +223,17 @@ mergeok() {
   case "$m" in *"|$K/config.fragment") ;; *) return 1;; esac
 }
 
+# initramfs_listing FILE: which of dev, dev/console, init, bin, bin/sh, bin/cat, bin/dmesg, bin/ls, bin/mkdir, bin/rm, proc, tmp appear as `cpio -tv` lines (ls -l shape) in that
+# order, each only after the one before it; dev/console only counts when its line starts with c.
+initramfs_listing() {
+  awk '
+    BEGIN { split("dev dev/console init bin bin/sh bin/cat bin/dmesg bin/ls bin/mkdir bin/rm proc tmp", want, " ") }
+    /^[-dclbps][-rwxsStT]+ / && k < 12 {
+      w = want[k + 1]
+      if ($0 ~ (" " w "$") && (w != "dev/console" || substr($0, 1, 1) == "c")) { got = got (k ? " " : "") w; k++ }
+    }
+    END { print got }' "$1"
+}
 nofile()  { [ ! -e "$1" ]; }
 nonempty() { [ -s "$1" ]; }
 emptyfile() { [ -f "$1" ] && [ ! -s "$1" ]; }
@@ -227,6 +248,8 @@ need "src/hello.txt is the original" cmp -s "$KB/src/hello.txt" "$G/hello.orig"
 need "build/kernel/Image is out's Image" cmp -s "$OUT/Image" "$KB/out/arch/riscv/boot/Image"
 need "build/kernel/config is out/.config" cmp -s "$OUT/config" "$KB/out/.config"
 need "the Image is not empty" nonempty "$OUT/Image"
+need "build/kernel/initramfs.cpio is out's usr/initramfs_data.cpio" cmp -s "$OUT/initramfs.cpio" "$KB/out/usr/initramfs_data.cpio"
+need "the archive is not empty" nonempty "$OUT/initramfs.cpio"
 fin
 t "B1b clean clone: make targets, merge_config.sh and the kbuild contract"
 need "targets tinyconfig, olddefconfig, Image" same "$(targets)" "tinyconfig olddefconfig Image"
@@ -459,13 +482,14 @@ fin
 
 # --- B10 failures leave no stale output ------------------------------------
 newcase; mkdir -p "$OUT"
-printf stale > "$OUT/Image"; printf stale > "$OUT/config"; printf stale > "$OUT/build-time.txt"
+printf stale > "$OUT/Image"; printf stale > "$OUT/config"; printf stale > "$OUT/build-time.txt"; printf stale > "$OUT/initramfs.cpio"
 run FAKE_FAIL=Image
-t "B10a a failed make Image leaves none of the three outputs"
+t "B10a a failed make Image leaves none of the four outputs"
 need "non-zero exit (not a timeout)" failed
 need "no Image" nofile "$OUT/Image"
 need "no config" nofile "$OUT/config"
 need "no build-time.txt" nofile "$OUT/build-time.txt"
+need "no initramfs.cpio" nofile "$OUT/initramfs.cpio"
 need "no kernel build: line printed" test -z "$(grep '^kernel build:' "$T/all")"
 fin
 newcase; mkdir -p "$K/.cache"; cp "$G/tb/linux-9.9.9.tar.xz" "$K/.cache/"
@@ -502,37 +526,65 @@ t "B12 every option line of the committed fragment has a comment line directly a
 need "no option line without a comment directly above it: ${off:-none}" test -z "$off"
 fin
 
+# --- B13 the archive listing, between the build and the build-time line ----
+newcase; run
+listing="$(awk '
+  { last = NR }
+  /^d.* lhtml-a$/ && !a { a = NR }
+  /^-.* lhtml-b$/ && a && !b && NR > a { b = NR }
+  END { print a + 0, b + 0, last }' "$T/o")"
+set -- $listing
+t "B13 the cpio listing of the archive is printed before the build-time line"
+need "exit 0" exit0
+need "a directory line ending in ' lhtml-a' (starts with d) is printed" test "$1" -gt 0
+need "a regular-file line ending in ' lhtml-b' (starts with -) follows it" test "$2" -gt "$1"
+need "both come before the last stdout line" test "$3" -gt "$2"
+need "the last stdout line is still the build-time line" same "$(tail -n 1 "$T/o" | cut -c1-13)" "kernel build:"
+fin
+
 # --- R1 to R5: a real build, opt-in ----------------------------------------
 if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   RT="$(cd "$(mktemp -d)" && pwd -P)"; RK="$RT/r/kernel"; mkdir -p "$RK" "$RT/kb"
   cp -p "$HERE/build.sh" "$HERE/fetch.sh" "$HERE/VERSION" "$HERE/config.fragment" "$RK/" 2>/dev/null
   [ -d "$HERE/patches" ] && cp -pr "$HERE/patches" "$RK/"
-  rrun() {
-    env KERNEL_BUILD="$RT/kb" KERNEL_CACHE="$HERE/.cache" timeout 3600 "$RK/build.sh" </dev/null >"$RT/o" 2>&1
+  rrun() {  # rrun [VAR=value ...]: extra variables are the caller's environment
+    env KERNEL_BUILD="$RT/kb" KERNEL_CACHE="$HERE/.cache" "$@" timeout 3600 "$RK/build.sh" </dev/null >"$RT/o" 2>&1
     rrc=$?
   }
   rrun
   t "R1 cold real build: an RV32 no-MMU M-mode Image with the wanted options"
   need "exit 0" test "$rrc" -eq 0
+  need "/work/build/userland/init.flt exists (run make userland)" test -f /work/build/userland/init.flt
+  need "/work/build/userland/sh.flt exists (run make userland)" test -f /work/build/userland/sh.flt
+  for tool in cat dmesg ls mkdir rm; do
+    need "/work/build/userland/$tool.flt exists (run make userland)" test -f "/work/build/userland/$tool.flt"
+  done
   need "Image is not empty" nonempty "$RT/r/build/kernel/Image"
   for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y' \
            'CONFIG_PHYS_RAM_BASE_FIXED=y' 'CONFIG_PHYS_RAM_BASE=0x80000000' 'CONFIG_CLINT_TIMER=y' \
            'CONFIG_PRINTK=y' 'CONFIG_TTY=y' 'CONFIG_SERIAL_8250=y' 'CONFIG_SERIAL_8250_CONSOLE=y' \
            'CONFIG_SERIAL_OF_PLATFORM=y' 'CONFIG_SERIAL_EARLYCON=y' 'CONFIG_BLK_DEV_INITRD=y' \
-           'CONFIG_BINFMT_FLAT=y' 'CONFIG_RISCV_ISA_FALLBACK=y'; do
+           'CONFIG_BINFMT_FLAT=y' 'CONFIG_RISCV_ISA_FALLBACK=y' \
+           'CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"' 'CONFIG_INITRAMFS_COMPRESSION_NONE=y'; do
     need "config has $l" hasline "$RT/r/build/kernel/config" "$l"
   done
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
   need "vmlinux is RISC-V" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'RISC-V'"
+  need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, bin/cat, bin/dmesg, bin/ls, bin/mkdir, bin/rm, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh bin/cat bin/dmesg bin/ls bin/mkdir bin/rm proc tmp"
   fin
   echo "  cold: $(tail -n 1 "$RT/o")"
   cp "$RT/r/build/kernel/Image" "$RT/Image1" 2>/dev/null
-  rrun
+  cp "$RT/r/build/kernel/initramfs.cpio" "$RT/initramfs1.cpio" 2>/dev/null
+  rm -f "$RT/kb/out/usr/initramfs_data.cpio"
+  sleep 1; touch /work/build/userland/init.flt
+  rrun KBUILD_BUILD_TIMESTAMP=@12345
   # kbuild always rebuilds these two (build number and date), so they are the only CC lines allowed.
-  t "R2 warm real build: only the version objects recompile and the Image is identical"
+  t "R2 warm real build with a touched init.flt and a caller timestamp: only the version objects recompile, the Image and the initramfs archive are identical"
   need "exit 0" test "$rrc" -eq 0
   need "no '  CC ' line except init/version.o and init/version-timestamp.o" test -z "$(grep '^  CC ' "$RT/o" | grep -vE '^  CC +init/(version|version-timestamp)\.o *$')"
   need "Image identical to the cold build's" cmp -s "$RT/Image1" "$RT/r/build/kernel/Image"
+  need "the regenerated initramfs.cpio is not empty" nonempty "$RT/r/build/kernel/initramfs.cpio"
+  need "initramfs.cpio identical to the cold build's although init.flt was touched and the caller set KBUILD_BUILD_TIMESTAMP=@12345" cmp -s "$RT/initramfs1.cpio" "$RT/r/build/kernel/initramfs.cpio"
   fin
   echo "  warm: $(tail -n 1 "$RT/o")"
 

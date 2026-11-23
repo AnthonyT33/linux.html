@@ -208,3 +208,21 @@ Costs: the build needs terser and GNU gzip in the image; the packer fails loudly
 ## Build and image
 
 Entries for the kernel, compression and packing go in [SIZE.md](SIZE.md) as they land; the format here is the same: what, where, bytes saved, cost.
+
+### Shell (#54)
+- End main with `exit(0)` instead of `return 0`: main then needs no epilogue (-52 B).
+- Tried and not smaller: forcing helpers out of line (+28 B), ternary separator in echo (+32 B), three writes for `[exit N]` (+8 B), `noreturn` on main (0 B).
+- Under `-mno-relax` each call is 8 B, so about 20 B per `put`; code size is dominated by call sites.
+
+### Tools (#55)
+- `fail` writes its fixed text as one counted write, so each program has one `put` call and gcc inlines it: -56 to -100 B per tool.
+- ls finds a name end with its own loop and turns the NUL into a newline so one write prints the line; no-operand case is `*argv-- = "."`.
+- The flat layout pads .text to a 32 B step before .data, so a one-instruction saving only shows when it crosses a step.
+- Not smaller: `exit(r)` instead of `return r` once main is a leaf (0 to +32 B).
+- No `close` calls: the shell passes at most 511 operands.
+
+### Pipes and redirection (#56)
+- Restores of fds 0 and 1 go through the same `mv` helper as the moves, and `mv` skips the close for fds 10 and 11: -76 B text (-96 B file). It keeps `dup3` at three call sites; with five, gcc -Os outlined it as `dup3.isra.0`, which costs a function plus its eh_frame entry.
+- One shared literal `"< >>"` for all three operators, indexed by `c - '<'`: -4 B.
+- Not smaller: always_inline on `mv`, `noreturn` on main, merging the target flag into the word flag (+4), testing operators in their own branch first (+8), the three spellings of the openat flags (identical code).
+- `#pragma GCC optimize("no-asynchronous-unwind-tables")` does nothing per function; the 152 B .eh_frame of sh stays a flatcc.sh candidate (see size-candidates.md).

@@ -26,9 +26,11 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel dtb userland; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
+line="$(grep -E "^ *ref-html +[A-Za-z]" "$T/help")"
+case "$line" in *"linux-ref.html"*) ok "help: the ref-html line names linux-ref.html";; *) bad "help: the ref-html line names linux-ref.html (got: $line)";; esac
 
 # --- test makes the reference inputs itself, with no gcc, and runs the boot test ----------
 # The zip and the three sources may stay cached (no network needed then); Image, the built emulator and the DTB are removed.
@@ -73,6 +75,17 @@ if inside size KERNEL="$T/kernel4k" DTB=build/dts/ref.dtb > "$T/size2" 2>&1; the
 else bad "make size KERNEL=<4,096-byte file> exits 0"; fi
 grep -q '^image: 4096$' "$T/size2" && grep -Eq '^cap margin: [0-9]+$' "$T/size2" && ok "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin" || bad "make size with a 4,096-byte KERNEL packs that file and prints a non-negative cap margin"
 
+# --- ref-html packs the reference pair into linux-ref.html and leaves linux.html alone -------------
+# Runs on the reference inputs and $T/first.html left by the blocks above, before the clean block deletes build/.
+rm -f linux-ref.html
+printf 'sentinel' > linux.html
+printf 'sentinel' > "$T/sentinel"
+inside ref-html > "$T/refhtml" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && ok "make ref-html exits 0 although the page is over the cap" || bad "make ref-html exits 0 although the page is over the cap (exit $rc)"
+cmp -s linux-ref.html "$T/first.html" && ok "make ref-html writes linux-ref.html byte-identical to the reference pack" || bad "make ref-html writes linux-ref.html byte-identical to the reference pack"
+{ [ -f linux-ref.html ] && [ -n "$(total_of "$T/refhtml")" ] && [ "$(total_of "$T/refhtml")" = "$(wc -c < linux-ref.html | tr -d ' ')" ]; } && ok "make ref-html prints a total equal to the size of linux-ref.html" || bad "make ref-html prints a total equal to the size of linux-ref.html (printed '$(total_of "$T/refhtml")')"
+{ [ -f linux-ref.html ] && cmp -s linux.html "$T/sentinel"; } && ok "make ref-html leaves linux.html untouched" || bad "make ref-html leaves linux.html untouched"
+
 # --- the defaults are our kernel and tree -------------------------------------------
 # This runs before the clean block, which deletes build/kernel/. Without a built kernel it is skipped, which counts as neither.
 if [ -f build/kernel/Image ]; then
@@ -91,6 +104,9 @@ mkdir -p build && : > build/x && : > linux.html
 inside clean > /dev/null 2>&1
 { [ ! -e build ] && [ ! -e linux.html ]; } && ok "make clean removes build/ and linux.html" || bad "make clean removes build/ and linux.html"
 inside clean > /dev/null 2>&1 && ok "make clean works when there is nothing to clean" || bad "make clean works when there is nothing to clean"
+mkdir -p build && : > linux-ref.html
+inside clean > /dev/null 2>&1
+[ ! -e linux-ref.html ] && ok "make clean removes linux-ref.html" || bad "make clean removes linux-ref.html"
 
 # --- host mode: docker run wrapper -------------------------------------------
 onhost test > /dev/null 2>&1
@@ -138,12 +154,27 @@ log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools tools/ref-image.sh"*) ok "host ref-image: runs tools/ref-image.sh";; *) bad "host ref-image: runs tools/ref-image.sh (got: $log)";; esac
 case "$log" in *"tools/ref-image.sh"*" -it "*|*" -it "*"tools/ref-image.sh"*) bad "host ref-image: is not interactive (got: $log)";; *"tools/ref-image.sh"*) ok "host ref-image: is not interactive";; *) bad "host ref-image: is not interactive (no run logged)";; esac
 
+# ref-html needs the reference inputs first, packs exactly the reference pair into linux-ref.html in one non-interactive run, and never touches linux.html or builds a kernel.
+rm -f "$T/docker.log"
+onhost ref-html > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+ri_line="$(grep -n 'tools/ref-image.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+rp_line="$(grep -nF 'linuxhtml-tools node tools/pack.js build/ref/Image build/dts/ref.dtb linux-ref.html' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+{ [ -n "$ri_line" ] && [ -n "$rp_line" ] && [ "$ri_line" -lt "$rp_line" ]; } && ok "host ref-html: tools/ref-image.sh runs before pack.js packs build/ref/Image and build/dts/ref.dtb into linux-ref.html" || bad "host ref-html: tools/ref-image.sh runs before pack.js packs build/ref/Image and build/dts/ref.dtb into linux-ref.html (ref-image line '$ri_line', pack line '$rp_line', log: $log)"
+{ [ -n "$log" ] && ! grep -q ' -it ' "$T/docker.log"; } && ok "host ref-html: is not interactive" || bad "host ref-html: is not interactive (got: $log)"
+{ [ -n "$log" ] && ! grep -q 'kernel/build.sh' "$T/docker.log" && ! grep -Eq 'pack\.js .* linux\.html *$' "$T/docker.log"; } && ok "host ref-html: runs no kernel/build.sh and never packs into linux.html" || bad "host ref-html: runs no kernel/build.sh and never packs into linux.html (got: $log)"
+
 # kernel builds in the lhtml-kernel volume (not the repo mount: Docker Desktop's case-insensitive mount would merge files whose names differ in case) and, like ref-image, never with -it.
 rm -f "$T/docker.log"
 onhost kernel > /dev/null 2>&1
 log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"-v lhtml-kernel:/kbuild"*"linuxhtml-tools kernel/build.sh"*) ok "host kernel: runs kernel/build.sh with the lhtml-kernel volume";; *) bad "host kernel: runs kernel/build.sh with the lhtml-kernel volume (got: $log)";; esac
 case "$log" in *" -it "*) bad "host kernel: is not interactive (got: $log)";; *"kernel/build.sh"*) ok "host kernel: is not interactive";; *) bad "host kernel: is not interactive (no run logged)";; esac
+
+# The initramfs list names build/userland/hello.flt, so make kernel builds userland in an earlier container run than build.sh.
+ul_line="$(grep -n 'linuxhtml-tools make -C userland' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+kb_line="$(grep -n 'kernel/build.sh' "$T/docker.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+{ [ -n "$ul_line" ] && [ -n "$kb_line" ] && [ "$ul_line" -lt "$kb_line" ]; } && ok "host kernel: make -C userland runs before kernel/build.sh" || bad "host kernel: make -C userland runs before kernel/build.sh (userland line '$ul_line', build.sh line '$kb_line', log: $log)"
 
 # dtb compiles our own tree in the container, like ref-image: one run, never with -it.
 rm -f "$T/docker.log"
@@ -152,6 +183,22 @@ log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools"*"dtc"*"dts/machine.dts"*) ok "host dtb: runs dtc on dts/machine.dts in the image";; *) bad "host dtb: runs dtc on dts/machine.dts in the image (got: $log)";; esac
 runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
 case "$log" in *" -it "*) bad "host dtb: is not interactive (got: $log)";; *) [ "$runs" = 1 ] && ok "host dtb: one non-interactive container run" || bad "host dtb: one non-interactive container run (runs: '$runs')";; esac
+
+# userland builds in the container like dtb: one run, never with -it, and the recipe is the sub-make in userland/.
+rm -f "$T/docker.log"
+onhost userland > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"linuxhtml-tools make -C userland"*) ok "host userland: runs make -C userland in the image";; *) bad "host userland: runs make -C userland in the image (got: $log)";; esac
+runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
+case "$log" in *" -it "*) bad "host userland: is not interactive (got: $log)";; *) [ "$runs" = 1 ] && ok "host userland: one non-interactive container run" || bad "host userland: one non-interactive container run (runs: '$runs')";; esac
+
+# In the container the target must build although a userland/ directory exists (it is not a file target), and print the .flt size.
+rm -rf build/userland
+inside userland > "$T/userland" 2>&1; rc=$?
+{ [ "$rc" -eq 0 ] && [ -f build/userland/hello.flt ] && [ -f build/userland/hello.elf ]; } && ok "make userland exits 0 and leaves build/userland/hello.flt and hello.elf" || bad "make userland exits 0 and leaves build/userland/hello.flt and hello.elf (exit $rc)"
+want_flt="$(wc -c < build/userland/hello.flt 2>/dev/null | tr -d ' ')"
+{ [ -n "$want_flt" ] && grep -qx "hello.flt: $want_flt" "$T/userland"; } && ok "make userland prints hello.flt: <its size in bytes>" || bad "make userland prints 'hello.flt: $want_flt' (got: $(grep 'hello.flt' "$T/userland" | tr '
+' ' '))"
 
 # make with no overrides compiles our tree, then packs our kernel and tree: no reference fetch, no kernel build.
 rm -f "$T/docker.log"

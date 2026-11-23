@@ -8,7 +8,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 ## Status
 
-Milestone 5 of 8 ("our own kernel") is done and awaiting review.
+Milestone 6 of 8 ("our own init and shell") is built and waiting for owner review; milestone 5 is done and merged.
 
 | Milestone | State |
 |---|---|
@@ -16,22 +16,22 @@ Milestone 5 of 8 ("our own kernel") is done and awaiting review.
 | 2. CPU: RV32IMA instructions, CSRs, traps, CLINT timer, UART, power-off | done |
 | 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
 | 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
-| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done (awaiting review) |
-| 6. Our own `init` and shell | not started |
+| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done |
+| 6. Our own `init` and shell | built, awaiting review (init, shell, tools, pipes and redirection) |
 | 7. Size work to fit and shrink | not started |
 | 8. Publish | not started |
 
 What works today:
 
-- **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node. This is the only way to get an interactive shell right now.
-- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator, prints its whole boot log, and stops with `Kernel panic - not syncing: No working init found`, because we have no `init` yet. That is the Milestone 5 finish line.
-- The packed page is about 984 KB with our kernel, which fits the cap with about 64 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+- **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node.
+- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`. `/bin` also holds our own tools (#55): `ls`, `cat`, `mkdir`, `rm` and `dmesg`, with no options. The shell also runs pipelines (`a | b | c`) and redirections (`< file`, `> file`, `>> file`), builtins included (#56). It prints no `login:`, so the timeline's `login:` and `# ` stages both stay `-` on our kernel (the timeline looks for `# ` only after `login:`).
+- The packed page is about 986 KB with our kernel, which fits the cap with about 62 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
 
 ## How to use it
 
 Open `linux.html` in a recent desktop browser (Chrome 132+, Firefox 128+ or Safari 18+; it needs `DecompressionStream` and `Response.bytes()`). The page decompresses the kernel, boots it, and shows the console. Click the page and type.
 
-With the reference kernel: log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
+With our kernel: type at the `# ` prompt (there is no login). With the reference kernel (`linux-ref.html`, from `make ref-html`): log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
 
 Keys:
 
@@ -57,15 +57,11 @@ make dtb          # compile dts/machine.dts into build/dts/machine.dtb
 make              # pack the page: linux.html, with a per-component size report
 make size         # same, and fail if the file is above 1,048,576 bytes
 make test         # run the test suite in the container (node --test)
+make ref-html     # pack the reference kernel into linux-ref.html; linux.html is left alone
 make help         # list every target
 ```
 
-`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. They default to our own kernel and tree (`build/kernel/Image`, `build/dts/machine.dtb`); `make` compiles the tree but never builds the kernel, so run `make kernel` first. To pack the reference kernel (the one with a login and a shell) instead:
-
-```
-make ref-image
-make KERNEL=build/ref/Image DTB=build/dts/ref.dtb
-```
+`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. They default to our own kernel and tree (`build/kernel/Image`, `build/dts/machine.dtb`); `make` compiles the tree but never builds the kernel, so run `make kernel` first. To pack the reference kernel (the one with a login) into its own page, run `make ref-html`: it fetches the reference inputs itself and writes `linux-ref.html`, which is over the cap. To pack other inputs into `linux.html`, pass `KERNEL=` and `DTB=` paths under the repo to `make`.
 
 On a Windows host with Git Bash, run a target inside the container instead, for example:
 
@@ -83,7 +79,7 @@ The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mo
 | `web/` | The page: HTML template, terminal model, run loop and keyboard map, the stage-1 unpacker. |
 | `kernel/` | How our kernel is built: pinned version, fetch script, config fragment (one why-comment per option), build script. Kernel source is never committed. |
 | `dts/` | Our hand-written device tree (`machine.dts`), what the kernel reads to find memory, CPU, timer and serial port. |
-| `userland/` | Our own `init` and shell (no libc), built as flat binaries. Empty until Milestone 6. |
+| `userland/` | Our own `init` and shell (no libc), built as flat binaries.  |
 | `tools/` | Build tooling that ships: the page packer (`pack.js`), the zero-network check, flat-binary compiler wrapper, and the reference-image scripts. |
 | `tests/` | The test suite: RISC-V instruction tests, emulator and page tests, build-script tests. See `tests/README.md`. |
 | `docs/design.md` | The design document: goals, decisions, size budget, milestones, risks. The source of truth. |
@@ -99,11 +95,10 @@ By design:
 - **No MMU.** This is a no-MMU kernel (`uClinux` style) with no memory protection: a wild pointer in any program can corrupt the kernel or other programs. There is no `fork`, only `vfork`, and programs are flat binaries built with our own wrapper, not desktop Linux programs.
 - **One CPU, 64 MiB of RAM, no network, no graphics, no persistent disk.** The root filesystem is an in-memory initramfs; nothing you do survives a reload.
 - **Our own small userland** (own `init`, shell and a few tools), not BusyBox or a full distribution.
-- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about 240 million instructions to reach the no-init panic (the count moves between kernel builds).
+- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel reaches its `# ` prompt in about 20 million (19.8 million measured in the boot test; the count moves between kernel builds).
 
 Today:
 
-- Our kernel has no `init`, so it panics at the end of boot. A shell needs Milestone 6.
 - The kernel is bigger than the size plan: our Image is 1,913,772 B raw and about 732 KB gzipped, against a design target of about 570 KiB gzipped. Cutting it is Milestone 7. The packed page still fits the 1 MiB cap.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.

@@ -99,9 +99,9 @@ Several functions keep their state or locals in spare default parameters after t
   | Stage | Marker | Reference image line that carries it | Our 6.18 kernel's line (#48) | Printed by |
   | --- | --- | --- | --- | --- |
   | kernel up, console up | `Linux version` | `[    0.000000] Linux version 6.1.14 ...` | `Linux version 6.18.64 ...` (no timestamps) | kernel |
-  | init started | `init process` | `Run /init as init process` | `Run /sbin/init as init process`, the first of four tries before the no-init panic | kernel |
-  | login prompt | `login:` | `buildroot login: ` | none, stays `-` until Milestone 6 | userland (getty) |
-  | shell prompt | `# ` | `~ # ` | none, stays `-` until Milestone 6 | userland (shell) |
+  | init started | `init process` | `Run /init as init process` | `Run /init as init process` (the initramfs's `/init`, #52) | kernel |
+  | login prompt | `login:` | `buildroot login: ` | none, stays `-`: our init runs our shell (#54) directly, with no getty | userland (getty) |
+  | shell prompt | `# ` | `~ # ` | our shell's `# ` (#54), but it stays `-`: it is looked for only after `login:` | userland (shell) |
 
   No "first instruction" stage: it is always step 0. No "rootfs mounted" stage: the reference kernel prints no line when it unpacks the initramfs.
 - **Detection rules.**
@@ -117,7 +117,7 @@ Several functions keep their state or locals in spare default parameters after t
 - **If boot messages are dropped, none of the four markers works.** `Linux version` and `init process` are kernel messages, so a kernel built without them (no printk, or a quiet console) never prints them. `login:` and `# ` come from userland and would still be printed, but the ordered rule never looks for them until `Linux version` is recorded, so the whole timeline stays `-`. Making the userland stages independent would need an unordered search, which lets `# ` fire on a kernel line (the ordered search can too, at the login batch).
 - **Known limits.**
   - Typed text that the guest echoes counts as console text, so typing `# ` at `login:` records the shell stage.
-  - The markers fit the reference image. Our own kernel prints `Linux version` and `Run %s as init process` (`kernel-boot.test.mjs` checks both stages on the page), then panics with no init, so its timeline shows `-` for the last two. Milestone 6's own init and shell may print no `login:` and another prompt, so the table is revisited there.
+  - The markers fit the reference image. Our own kernel prints `Linux version` and `Run %s as init process` (`kernel-boot.test.mjs` checks both stages on the page), then runs our init, which starts our shell (#54). The shell prints `# ` but nothing prints `login:`, so under the ordered rule its timeline shows `-` for the last two. Dropping or reordering the `login:` stage would be a change to the page, and a byte question, for its own issue.
 
 ## Why the page looks the way it does
 - `*{margin:0}` covers both the body's and the `<pre>`'s default margins, so the `<pre>` at `height:100vh` fills the window without a page scrollbar; `overflow:auto` gives it its own.

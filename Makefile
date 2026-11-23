@@ -11,10 +11,10 @@
 IMAGE ?= linuxhtml-tools
 
 # The kernel and device tree that `all` and `size` pack. Since Milestone 5 they
-# are our kernel and tree; run `make kernel` first. For the reference, pass
-# KERNEL=build/ref/Image DTB=build/dts/ref.dtb after `make ref-image`. (IMAGE is
-# the Docker image's name, hence KERNEL.) On the host, an override must be a
-# path under the repo, because only the repo is mounted into the container.
+# are our kernel and tree; run `make kernel` first. For the reference, run
+# `make ref-html`, which packs it into linux-ref.html. (IMAGE is the Docker
+# image's name, hence KERNEL.) On the host, an override must be a path under
+# the repo, because only the repo is mounted into the container.
 KERNEL ?= build/kernel/Image
 DTB    ?= build/dts/machine.dtb
 
@@ -39,11 +39,11 @@ RUN_BR := $(DOCKER) -v lhtml-br:/br $(IMAGE)
 RUN_K  := $(DOCKER) -v lhtml-kernel:/kbuild $(IMAGE)
 endif
 
-# Everything `make clean` deletes. Both are git-ignored build outputs.
-OUTPUTS := build linux.html
+# Everything `make clean` deletes. All three are git-ignored build outputs.
+OUTPUTS := build linux.html linux-ref.html
 
-# Not files: without this, a file named `test` or `clean` (or the kernel/ directory) would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb
+# Not files: without this, a file named `test` or `clean` (or the kernel/ or userland/ directory) would make make skip the recipe.
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel dtb userland
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
 # Not `kernel`: that build takes minutes, so it stays a separate step.
@@ -76,8 +76,16 @@ node-boot: ## Fetch the reference Image and boot it on our emulator (emulator/no
 ref-image: ## Fetch and verify the reference Image and make build/dts/ref.dtb (no gcc, no boot)
 	@$(RUN) tools/ref-image.sh
 
+# A separate output, so linux.html stays our kernel. The paths are literal, not
+# KERNEL/DTB: the Image and the tree must come from the same machine, and a mixed
+# pair packs fine but boots wrong. No cap check: the reference is over the cap.
+# Not `dtb`: that compiles machine.dts, which this page never reads.
+ref-html: ref-image ## Pack the reference Image and build/dts/ref.dtb into linux-ref.html (linux.html is left alone)
+	@$(RUN) node tools/pack.js build/ref/Image build/dts/ref.dtb linux-ref.html
+
 # Not -it, like ref-image. Nothing depends on it: make test never builds a kernel.
-kernel: ## Fetch, patch, configure and build the pinned kernel into build/kernel/Image
+# userland first: the initramfs list packs build/userland/init.flt as /init and sh.flt as /bin/sh.
+kernel: userland ## Build userland, then fetch, patch, configure and build the pinned kernel (with its initramfs) into build/kernel/Image
 	@$(RUN_K) kernel/build.sh
 
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
@@ -89,6 +97,9 @@ riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-test
 # owner as every other build output.
 dtb: ## Compile dts/machine.dts into build/dts/machine.dtb (dtc, padded to 64 B)
 	@$(RUN) sh -c 'mkdir -p build/dts && dtc -a 64 -I dts -O dtb -o build/dts/machine.dtb dts/machine.dts'
+
+userland: ## Build every userland/*.c as a bFLT (and an ELF for qemu-riscv32) into build/userland
+	@$(RUN) make -C userland
 
 # On the host this is four container runs: the riscv-tests build, the reference
 # inputs and our tree first (the tests need them), then node --test.
