@@ -71,8 +71,9 @@
 // decoder to skip; a raw stream is only the LZMA2 chunks.
 // Why lc=0,lp=2,pb=2: RISC-V code is 2- and 4-byte aligned, so position bits
 // help and the previous byte does not (on our Image, 397,076 B against
-// 402,568 B for preset 9e alone). Preset 9e's 64 MiB dictionary is larger
-// than the payload, which the decoder relies on.
+// 402,568 B for preset 9e alone). The dictionary size does not matter to the
+// decoder: its flat output reaches any distance. What it relies on is that a
+// raw xz stream has its only dictionary reset in the first chunk.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';

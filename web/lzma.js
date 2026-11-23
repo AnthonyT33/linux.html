@@ -7,12 +7,13 @@
 // src/liblzma/lzma/lzma2_decoder.c (chunk headers) and simple/riscv.c (BCJ).
 //
 // Simplifications that are exact for our input, a stream pack.js made:
-// - One flat output array and no dictionary window. The payload is smaller
-//   than its 64 MiB dictionary, so every distance stays reachable, and
-//   dictionary size and dictionary resets can be ignored.
-// - Positions (pos_state, the literal position bits) count from the stream
-//   start. xz counts from the last dictionary reset, which it writes only in
-//   the first chunk, so both agree.
+// - One flat output array and no dictionary window. It holds every byte
+//   decoded so far, so any distance is reachable whatever the dictionary
+//   size, and the size is ignored.
+// - Dictionary resets are ignored too. Positions (pos_state, the literal
+//   position bits) count from the stream start; xz counts from the last
+//   dictionary reset, and a raw xz stream has its only one in the first
+//   chunk, so both agree.
 // - Only truncation is detected: every byte read is bounds-checked and
 //   throws past the end, so a cut stream can neither return nor hang. Other
 //   corrupt input gives some result, but still terminates, because each
