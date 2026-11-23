@@ -23,15 +23,15 @@ Milestone 5 of 8 ("our own kernel") is done and awaiting review.
 
 What works today:
 
-- **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node. This is the only way to get an interactive shell right now.
-- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, reaps every child that exits and starts the shell again whenever it exits. Until the real shell lands (#54), `/bin/sh` is a stub that prints `stub sh`, makes an orphan for init to reap, prints `reaped` and exits, so the console shows that pair over and over. There is no prompt yet, so the timeline's `login:` and `# ` stages stay `-` until #54.
-- The packed page is about 984 KB with our kernel, which fits the cap with about 64 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+- **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node.
+- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`; for now the only program in `/bin` is the shell itself. It prints no `login:`, so the timeline's `login:` and `# ` stages both stay `-` on our kernel (the timeline looks for `# ` only after `login:`).
+- The packed page is about 985 KB with our kernel, which fits the cap with about 63 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
 
 ## How to use it
 
 Open `linux.html` in a recent desktop browser (Chrome 132+, Firefox 128+ or Safari 18+; it needs `DecompressionStream` and `Response.bytes()`). The page decompresses the kernel, boots it, and shows the console. Click the page and type.
 
-With the reference kernel: log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
+With our kernel: type at the `# ` prompt (there is no login). With the reference kernel: log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
 
 Keys:
 
