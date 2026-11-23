@@ -8,7 +8,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 ## Status
 
-Milestone 6 of 8 ("our own init and shell") is in progress; milestone 5 is done and merged.
+Milestone 6 of 8 ("our own init and shell") is built and waiting for owner review; milestone 5 is done and merged.
 
 | Milestone | State |
 |---|---|
@@ -17,7 +17,7 @@ Milestone 6 of 8 ("our own init and shell") is in progress; milestone 5 is done 
 | 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
 | 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
 | 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done |
-| 6. Our own `init` and shell | in progress (init, shell, tools, pipes and redirection work) |
+| 6. Our own `init` and shell | built, awaiting review (init, shell, tools, pipes and redirection) |
 | 7. Size work to fit and shrink | not started |
 | 8. Publish | not started |
 
@@ -79,7 +79,7 @@ The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mo
 | `web/` | The page: HTML template, terminal model, run loop and keyboard map, the stage-1 unpacker. |
 | `kernel/` | How our kernel is built: pinned version, fetch script, config fragment (one why-comment per option), build script. Kernel source is never committed. |
 | `dts/` | Our hand-written device tree (`machine.dts`), what the kernel reads to find memory, CPU, timer and serial port. |
-| `userland/` | Our own `init` and shell (no libc), built as flat binaries. Empty until Milestone 6. |
+| `userland/` | Our own `init` and shell (no libc), built as flat binaries.  |
 | `tools/` | Build tooling that ships: the page packer (`pack.js`), the zero-network check, flat-binary compiler wrapper, and the reference-image scripts. |
 | `tests/` | The test suite: RISC-V instruction tests, emulator and page tests, build-script tests. See `tests/README.md`. |
 | `docs/design.md` | The design document: goals, decisions, size budget, milestones, risks. The source of truth. |
