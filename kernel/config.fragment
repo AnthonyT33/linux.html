@@ -53,6 +53,13 @@ CONFIG_TTY=y
 # from the serial port. tinyconfig already leaves it off once VT is gone; named
 # so the check fails if a new option ever selects it again.
 # CONFIG_INPUT is not set
+# No pseudo-terminals: our shell runs on the console, and nothing (a terminal
+# emulator, sshd) opens /dev/ptmx. Unix98 PTYs also build devpts.
+# CONFIG_UNIX98_PTYS is not set
+# No BSD /dev/ptyXX pairs either, for the same reason. Their 256 pairs were
+# registered at boot: without both, the first prompt comes at 7.2M steps
+# instead of 16.3M. Image -8,260 B raw, linux.html -5,360 B (measured in #61).
+# CONFIG_LEGACY_PTYS is not set
 # Our UART is 8250-style.
 CONFIG_SERIAL_8250=y
 # Kernel messages on ttyS0; also builds the uart8250 earlycon.
