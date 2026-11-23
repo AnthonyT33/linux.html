@@ -6,13 +6,16 @@
 # The tree and objects live in $KERNEL_BUILD (default /kbuild, the lhtml-kernel
 # volume), not in the repo: Docker Desktop's Windows mount is case-insensitive
 # and the tarball has names that differ only in case. Only Image, the final
-# .config and the build-time line land in build/kernel/.
+# .config, the initramfs archive and the build-time line land in build/kernel/.
 # Overrides, used by kernel/test-build.sh: KERNEL_BUILD, and KERNEL_VERSION_FILE
 # and KERNEL_CACHE, which fetch.sh reads.
 set -eu
 start=$(date +%s)
 # Patches apply in byte order of their names, whatever the caller's locale.
 export LC_ALL=C
+# One fixed build time, whatever the caller sets: gen_init_cpio stamps every
+# initramfs entry with it, so two builds give the same archive bytes.
+export KBUILD_BUILD_TIMESTAMP=@0
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "${KERNEL_VERSION_FILE:-$HERE/VERSION}"
@@ -20,7 +23,7 @@ KB="${KERNEL_BUILD:-/kbuild}"
 OUT="$HERE/../build/kernel"
 
 # A failed run must not leave an earlier run's Image for `make KERNEL=` to pack.
-rm -f "$OUT/Image" "$OUT/config" "$OUT/build-time.txt"
+rm -f "$OUT/Image" "$OUT/config" "$OUT/build-time.txt" "$OUT/initramfs.cpio"
 
 tarball="$(sh "$HERE/fetch.sh")"
 tarball="$(printf '%s\n' "$tarball" | tail -n 1)"
@@ -96,6 +99,10 @@ k -j"$(nproc)" Image
 mkdir -p "$OUT"
 cp arch/riscv/boot/Image "$OUT/Image"
 cp .config "$OUT/config"
+# The archive kbuild packed, kept so tests can read the guest's files, and its
+# listing so a build log shows what the guest gets.
+cp usr/initramfs_data.cpio "$OUT/initramfs.cpio"
+cpio -tv < "$OUT/initramfs.cpio"
 s=$(( $(date +%s) - start ))
 echo "kernel build: ${s}s ($((s / 60)) min) on $(nproc) cores, Image $(wc -c < "$OUT/Image") B, $(date -u +%F)" \
   | tee "$OUT/build-time.txt"
