@@ -8,7 +8,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 ## Status
 
-Milestone 7 of 8 ("size work") has met its done-when and the 512 KiB stretch goal (#76) and is waiting for owner review; milestone 6 is done and merged.
+Milestone 7 of 8 ("size work") has met its done-when, the 512 KiB stretch goal (#76) and, in version 2, 384 KiB (#81), and is waiting for owner review; milestone 6 is done and merged.
 
 | Milestone | State |
 |---|---|
@@ -18,14 +18,22 @@ Milestone 7 of 8 ("size work") has met its done-when and the 512 KiB stretch goa
 | 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
 | 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done |
 | 6. Our own `init` and shell | built, awaiting review (init, shell, tools, pipes and redirection) |
-| 7. Size work to fit and shrink | done-when met; 512 KiB stretch met (file 410 KB); lever issues #62, #63, #66, #67 remain |
+| 7. Size work to fit and shrink | done-when met; 512 KiB stretch met (version 1, 410 KB); 384 KiB met (version 2, 373 KB); lever issues #62, #63, #66, #67 remain |
 | 8. Publish | not started |
 
 What works today:
 
 - **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node.
-- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`. `/bin` also holds our own tools (#55): `ls`, `cat`, `mkdir`, `rm` and `dmesg`, with no options. The shell also runs pipelines (`a | b | c`) and redirections (`< file`, `> file`, `>> file`), builtins included (#56). It prints no `login:`, so the timeline's `login:` and `# ` stages both stay `-` on our kernel (the timeline looks for `# ` only after `login:`).
-- The packed page is about 410 KB with our kernel, which fits the cap with about 638 KB to spare and the 512 KiB stretch goal with about 114 KB. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`. `/bin` also holds our own tools (#55): `ls`, `cat`, `mkdir` and `rm`, with no options. The shell also runs pipelines (`a | b | c`) and redirections (`< file`, `> file`, `>> file`), builtins included (#56).
+- **Our kernel prints nothing** (version 2, `PRINTK=n`, #81). There is no boot log and no `dmesg` (typing it gives `dmesg: not found`): the first thing on the console is the shell's `# `, at about 6.0 million instructions. The boot timeline in the inspector stays `-` for all four stages, because its markers are kernel and `login:` lines; it still works on `linux-ref.html`.
+- The packed page is about 373 KB with our kernel (372,591 B), which fits the cap with about 676 KB to spare and 384 KiB (393,216 B) with about 20.6 KB. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+
+## Versions
+
+- **Version 1**, tag `v1-410k`: 410,042 B. The kernel prints its boot log on the console, and `/bin/dmesg` reads it back. It is frozen and gets no fixes. To rebuild it: `git checkout v1-410k`, then `make kernel` and `make` (or `make size`). Switching between the tag and the current branch recompiles most of the kernel, because `PRINTK` touches nearly every object.
+- **Version 2**, the current branch: 372,591 B, for the 384 KiB goal (#81). The kernel is built with `PRINTK=n` and `INIT_STACK_NONE=y`, and `dmesg` is gone. Nothing is printed before the first `# `, at about 6.0 million instructions, and a failed boot leaves the console blank: the inspector (F8, F9) shows where the CPU is.
+
+There is no make variable to switch between them: the tag is the only way to build version 1.
 
 ## How to use it
 
@@ -45,7 +53,7 @@ Keys:
 
 The window keys for the memory view and the full list of controls are in `web/README.md`.
 
-After a power-off or a kernel panic the page leaves the last output on screen. There is no reboot, and after a panic the guest keeps spinning, so the tab keeps a CPU core busy until it is closed.
+After a power-off or a kernel panic the page leaves the last output on screen. Our kernel prints no panic text (version 2), so a panic leaves only what was already there, and F8 shows where the CPU stopped. There is no reboot, and after a panic the guest keeps spinning, so the tab keeps a CPU core busy until it is closed.
 
 ## Building it
 
@@ -100,11 +108,11 @@ By design:
 - **No MMU.** This is a no-MMU kernel (`uClinux` style) with no memory protection: a wild pointer in any program can corrupt the kernel or other programs. There is no `fork`, only `vfork`, and programs are flat binaries built with our own wrapper, not desktop Linux programs.
 - **One CPU, 64 MiB of RAM, no network, no graphics, no persistent disk.** The root filesystem is an in-memory initramfs; nothing you do survives a reload.
 - **Our own small userland** (own `init`, shell and a few tools), not BusyBox or a full distribution.
-- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel reaches its `# ` prompt in about 20 million (19.8 million measured in the boot test; the count moves between kernel builds).
+- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel reaches its `# ` prompt in about 6 million (6,029,312 measured in the boot test; the count moves between kernel builds).
 
 Today:
 
-- The kernel is now within its size plan: our Image is 1,157,440 B raw, 397 KB with xz and the RISC-V filter (551 KB with gzip). The packed page is 410 KB, 638 KB under the 1 MiB cap and 114 KB under 512 KiB (`make size CAP=524288` passes). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
+- The kernel is now within its size plan: our Image is 1,037,728 B raw, 360 KB with xz and the RISC-V filter. The packed page is 373 KB, 676 KB under the 1 MiB cap and 20.6 KB under 384 KiB (`make size CAP=393216` passes). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
 - Browser coverage: tested in Node and a simulated page; real-browser runs from disk (Chrome, Firefox, Safari) are still to be done.

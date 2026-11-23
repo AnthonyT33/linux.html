@@ -99,12 +99,12 @@ Several functions keep their state or locals in spare default parameters after t
   `count` is the instruction count (`m.steps`) at which the console first showed the stage's marker, in decimal and unpadded, or `-` if it has not yet. The last line is `m.steps` read at render time, so each F9 adds 1 to it while the stage counts stay put.
 - **Markers, which are also the labels** (no second name table):
 
-  | Stage | Marker | Reference image line that carries it | Our 6.18 kernel's line (#48) | Printed by |
+  | Stage | Marker | Reference image line that carries it | Our 6.18 kernel's line (version 2, `PRINTK=n`, #81) | Printed by |
   | --- | --- | --- | --- | --- |
-  | kernel up, console up | `Linux version` | `[    0.000000] Linux version 6.1.14 ...` | `Linux version 6.18.64 ...` (no timestamps) | kernel |
-  | init started | `init process` | `Run /init as init process` | `Run /init as init process` (the initramfs's `/init`, #52) | kernel |
+  | kernel up, console up | `Linux version` | `[    0.000000] Linux version 6.1.14 ...` | none, stays `-`: the kernel prints nothing (version 1, tag `v1-410k`, printed `Linux version 6.18.64 ...`) | kernel |
+  | init started | `init process` | `Run /init as init process` | none, stays `-` (version 1 printed `Run /init as init process`) | kernel |
   | login prompt | `login:` | `buildroot login: ` | none, stays `-`: our init runs our shell (#54) directly, with no getty | userland (getty) |
-  | shell prompt | `# ` | `~ # ` | our shell's `# ` (#54), but it stays `-`: it is looked for only after `login:` | userland (shell) |
+  | shell prompt | `# ` | `~ # ` | our shell's `# ` (#54), but it stays `-`: it is looked for only after the three stages before it | userland (shell) |
 
   No "first instruction" stage: it is always step 0. No "rootfs mounted" stage: the reference kernel prints no line when it unpacks the initramfs.
 - **Detection rules.**
@@ -117,10 +117,10 @@ Several functions keep their state or locals in spare default parameters after t
 - **Precision: one batch.** A stage gets `m.steps` at the end of the batch that printed its marker, so it can be up to one batch late (at most 20 ms of instructions). An F9 step that completes a marker records nothing itself; today the next loop batch with output records it, with its own count; on an idle guest that can be much later (the next typed key). Which of the two records it is unspecified, and no test asserts either.
 - **Count, not time.** `m.steps` is exact and deterministic. It is not guest time, because the loop fast-forwards idle time (#37); the printk timestamps in the log above already show guest seconds. It is also not the Node runner's count, which spins through WFI and so is larger (61,472,768 steps to login).
 - **CPU events were declined.** A guest-state test such as "first U-mode step means init started" would need a check on every batch, or emulator bytes on the hot path, for a moment the console already marks within one batch.
-- **If boot messages are dropped, none of the four markers works.** `Linux version` and `init process` are kernel messages, so a kernel built without them (no printk, or a quiet console) never prints them. `login:` and `# ` come from userland and would still be printed, but the ordered rule never looks for them until `Linux version` is recorded, so the whole timeline stays `-`. Making the userland stages independent would need an unordered search, which lets `# ` fire on a kernel line (the ordered search can too, at the login batch).
+- **Our kernel prints no boot messages, so none of the four markers works on `linux.html`.** Since version 2 the kernel is built with `PRINTK=n` (#81). `Linux version` and `init process` are kernel messages, so it never prints them. `# ` comes from our shell and is still printed, but the ordered rule never looks for it until `Linux version` is recorded, so all four stages stay `-` and only `now` moves. The timeline still works on `linux-ref.html`, whose reference kernel prints both kernel markers and `login:`. Making the userland stages independent would need an unordered search, which lets `# ` fire on a kernel line (the ordered search can too, at the login batch).
 - **Known limits.**
   - Typed text that the guest echoes counts as console text, so typing `# ` at `login:` records the shell stage.
-  - The markers fit the reference image. Our own kernel prints `Linux version` and `Run %s as init process` (`kernel-boot.test.mjs` checks both stages on the page), then runs our init, which starts our shell (#54). The shell prints `# ` but nothing prints `login:`, so under the ordered rule its timeline shows `-` for the last two. Dropping or reordering the `login:` stage would be a change to the page, and a byte question, for its own issue.
+  - The markers fit the reference image. Our own kernel prints no kernel messages (above) and nothing prints `login:`, so on `linux.html` all four stages show `-` (`kernel-boot.test.mjs` checks this on the page). Version 1 (tag `v1-410k`) printed `Linux version` and `Run %s as init process`, so it recorded the first two. Re-pointing or dropping the stages would be a change to the page, and a byte question, for its own issue.
 
 ## Why the page looks the way it does
 - `*{margin:0}` covers both the body's and the `<pre>`'s default margins, so the `<pre>` at `height:100vh` fills the window without a page scrollbar; `overflow:auto` gives it its own.

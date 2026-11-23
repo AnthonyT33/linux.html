@@ -31,7 +31,7 @@ Out of scope: networking, graphics, a persistent disk, multiple CPU cores, memor
 It is a real but very small Linux machine: a kernel, a shell and a handful of tools, all held in RAM.
 
 - Run shell commands, start processes and connect them with pipes.
-- Read and write files in a RAM filesystem, and read the kernel's boot log. `/proc` is included if the budget allows.
+- Read and write files in a RAM filesystem, and (in version 1, tag `v1-410k`) read the kernel's boot log. `/proc` is included if the budget allows.
 - Run small C programs that you write and bake into the image.
 - Show its own workings: pause at any instruction and see the CPU's registers, the memory and the current boot stage.
 
@@ -140,7 +140,7 @@ The 512 KiB target is out of reach with base64 alone. It needs stage-2 packing a
 | Console through an emulator call | Paravirtual drivers | Unmeasured. Removes the serial driver stack. | Departs from the reference machine |
 | Minimal terminal layer | A 2017 kernel-shrinking experiment that was never merged | Unmeasured | A kernel patch to carry |
 | Link-time dead-code removal | The same 2017 kernel-shrinking work | Unmeasured on RISC-V | Longer builds and possible toolchain trouble |
-| No boot messages | A long-standing kernel option | Unmeasured. Removes every message string. | Loses the visible boot log |
+| No boot messages | A long-standing kernel option (`PRINTK=n`) | Measured: about 34 KB less in the file (#81). Removes every message string and the log ring. | Loses the visible boot log, `dmesg` and any panic text |
 
 The arithmetic shows the gap. The console-less reference kernel is 472 KB under gzip, so about 330 KB under XZ and about 305 KB with the branch filter. A 256 KiB file leaves roughly 235 KB for the compressed kernel. The remaining levers must therefore find about another quarter, and also pay for adding a console.
 
@@ -198,7 +198,7 @@ All six open decisions were settled on 21 November 2026 (issues #1 to #6). Three
 - [x] **Name:** Linux.html (#1). The file it produces stays `linux.html`.
 - [x] **Cap definition:** 1,048,576 bytes is the cap. `make size` also prints the margin to 1,000,000 so the stricter claim can be made if it holds (#2).
 - [x] **User programs:** our own shell and tools only. Revisit a trimmed BusyBox only if Milestone 7 leaves enough reserve (#3).
-- [x] **Boot messages:** keep them for the 1 MiB build. Dropping them is a measured stretch lever for 256 KiB (#4).
+- [x] **Boot messages:** kept in version 1 (tag `v1-410k`, 410,042 B). From version 2 (the 384 KiB goal, owner 2026-11-23, #81) the kernel is built with `PRINTK=n`: no boot log, no `dmesg`, and a failed boot shows nothing on the console; the inspector (F8, F9) is how to see a stuck machine (#4).
 - [x] **Build machine:** Linux, native or a cloud container. The toolchain stays in one container (#5).
 - [x] **Licence:** MIT for our own code. Kernel parts stay GPL-2.0, with the config, patches and exact source version published (#6).
 
