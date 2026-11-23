@@ -77,7 +77,8 @@ ref-image: ## Fetch and verify the reference Image and make build/dts/ref.dtb (n
 	@$(RUN) tools/ref-image.sh
 
 # Not -it, like ref-image. Nothing depends on it: make test never builds a kernel.
-kernel: ## Fetch, patch, configure and build the pinned kernel into build/kernel/Image
+# userland first: the initramfs list packs build/userland/hello.flt as /init.
+kernel: userland ## Build userland, then fetch, patch, configure and build the pinned kernel (with its initramfs) into build/kernel/Image
 	@$(RUN_K) kernel/build.sh
 
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
