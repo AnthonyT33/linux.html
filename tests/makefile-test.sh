@@ -54,6 +54,9 @@ cmp -s docs/notes/ref-machine.dts "$T/ref-machine.dts" && ok "make test leaves d
 # The report is pack.js's `label: N` lines.
 REFIN="KERNEL=build/ref/Image DTB=build/dts/ref.dtb"
 total_of() { sed -n 's/^total: \([0-9][0-9]*\)$/\1/p' "$1"; }
+# The size table after those lines: its header, and one cell of a row (FILE ROW COLUMN: 1 raw, 2 compressed alone, 3 in file, 4 budget, 5 margin).
+SIZE_HEADER='| Component | Raw | Compressed alone | In file | Budget | Margin |'
+cell_of() { awk -F'|' -v row="$2" -v n="$(($3 + 2))" '{ name = $2; gsub(/^ +| +$/, "", name) } name == row { v = $n; gsub(/ /, "", v); print v }' "$1"; }
 inside $REFIN > "$T/make1" 2>&1 && ok "make exits 0 although linux.html is over the cap" || bad "make exits 0 although linux.html is over the cap"
 grep -qi 'not yet implemented' "$T/make1" && bad "make no longer says not yet implemented"
 [ -f linux.html ] && ok "make writes linux.html" || bad "make writes linux.html"
@@ -85,6 +88,7 @@ inside ref-html > "$T/refhtml" 2>&1; rc=$?
 cmp -s linux-ref.html "$T/first.html" && ok "make ref-html writes linux-ref.html byte-identical to the reference pack" || bad "make ref-html writes linux-ref.html byte-identical to the reference pack"
 { [ -f linux-ref.html ] && [ -n "$(total_of "$T/refhtml")" ] && [ "$(total_of "$T/refhtml")" = "$(wc -c < linux-ref.html | tr -d ' ')" ]; } && ok "make ref-html prints a total equal to the size of linux-ref.html" || bad "make ref-html prints a total equal to the size of linux-ref.html (printed '$(total_of "$T/refhtml")')"
 { [ -f linux-ref.html ] && cmp -s linux.html "$T/sentinel"; } && ok "make ref-html leaves linux.html untouched" || bad "make ref-html leaves linux.html untouched"
+{ grep -qxF "$SIZE_HEADER" "$T/refhtml" && [ "$(cell_of "$T/refhtml" "user programs" 3)" = "-" ]; } && ok "make ref-html prints the size table with '-' as the user-programs in-file cell" || bad "make ref-html prints the size table with '-' as the user-programs in-file cell (got '$(cell_of "$T/refhtml" "user programs" 3)')"
 
 # --- the defaults are our kernel and tree -------------------------------------------
 # This runs before the clean block, which deletes build/kernel/. Without a built kernel it is skipped, which counts as neither.
@@ -95,6 +99,8 @@ if [ -f build/kernel/Image ]; then
   want_dtb="$(wc -c < build/dts/machine.dtb 2>/dev/null | tr -d ' ')"
   { [ -n "$want_dtb" ] && grep -qx "image: $want_image" "$T/size3" && grep -qx "dtb: $want_dtb" "$T/size3"; } && ok "make size with the defaults packs build/kernel/Image and build/dts/machine.dtb" || bad "make size with the defaults packs build/kernel/Image ($want_image bytes) and build/dts/machine.dtb ($want_dtb bytes) (got: $(grep -E '^(image|dtb):' "$T/size3" | tr '
 ' ' '))"
+  want_cpio="$(wc -c < build/kernel/initramfs.cpio 2>/dev/null | tr -d ' ')"
+  { [ -n "$want_cpio" ] && grep -qxF "$SIZE_HEADER" "$T/size3" && [ "$(cell_of "$T/size3" "user programs" 1)" = "$want_cpio" ]; } && ok "make size with the defaults prints the size table with the user-programs raw cell equal to build/kernel/initramfs.cpio" || bad "make size with the defaults prints the size table with the user-programs raw cell equal to build/kernel/initramfs.cpio (cpio '$want_cpio', cell '$(cell_of "$T/size3" "user programs" 1)')"
 else
   echo "SKIP make size with build/kernel/Image (run make kernel)"
 fi

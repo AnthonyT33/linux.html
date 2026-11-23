@@ -1,6 +1,6 @@
 // Shared by pack.test.mjs and pack-boot.test.mjs (issue #38), not a test (its name is not matched by `node --test`):
 // the gate for tests that need terser (and the reference build), `pack()` that spawns tools/pack.js, the report
-// parser, and `openPage()` that runs the script of a packed file in node:vm against a stub document.
+// parsers, and `openPage()` that runs the script of a packed file in node:vm against a stub document.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,6 +50,26 @@ export function reportRows(stdout) {
     if (m && LABELS.includes(m[1])) rows.push([m[1], Number(m[2])]);
   }
   return rows;
+}
+
+// The table that follows those lines (spec 0053): this header, this separator, then one row per ROWS entry, in order.
+export const HEADER = '| Component | Raw | Compressed alone | In file | Budget | Margin |';
+export const SEPARATOR = '| --- | ---: | ---: | ---: | ---: | ---: |';
+export const ROWS = ['kernel', 'user programs', 'dtb', 'emulator', 'inspector', 'page and unpacker', 'total'];
+
+// Every line of stdout that starts with `|`, as { at, header, separator, rows } where `at` is the line number of the first one
+// (-1 when there is none) and each row is { name, cells } with the five value cells as numbers, or '-' for "not applicable".
+export function reportTable(stdout) {
+  const lines = stdout.split('\n');
+  const bars = lines.flatMap((l, i) => (l.startsWith('|') ? [[i, l.trimEnd()]] : []));
+  const cells = (l) => l.split('|').slice(1, -1).map((c) => c.trim());
+  const num = (c) => (/^-?\d+$/.test(c) ? Number(c) : c);
+  return {
+    at: bars.length ? bars[0][0] : -1,
+    header: bars[0]?.[1],
+    separator: bars[1]?.[1],
+    rows: bars.slice(2).map(([, l]) => ({ cells: cells(l), name: cells(l)[0], v: cells(l).slice(1).map(num) })),
+  };
 }
 
 const stubDocument = () => {
