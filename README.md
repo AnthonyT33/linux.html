@@ -1,0 +1,113 @@
+# Linux.html
+
+A real Linux kernel running in one HTML file, under 1 MiB (1,048,576 bytes), in a browser tab. No network, no install, no server: open the file from disk.
+
+The file holds four things: a RISC-V CPU emulator written from scratch in JavaScript, a stripped-down Linux kernel built from kernel.org source, a tiny set of our own user programs, and a terminal page with an inspector that can pause the machine and show its registers, memory and boot stages. Almost all of the byte budget goes to the kernel, so most of the work is deciding what Linux can live without.
+
+It is also a learning project. The code is written with Claude Code and reviewed by the owner, one layer at a time: how a CPU executes instructions, how a machine boots, what a kernel needs from hardware, and what a kernel gives to programs. Each milestone ends with notes on what was explained and learned (`docs/notes/`).
+
+## Status
+
+Milestone 5 of 8 ("our own kernel") is in progress.
+
+| Milestone | State |
+|---|---|
+| 1. Reference boot (a known-good kernel booted outside our emulator) | done |
+| 2. CPU: RV32IMA instructions, CSRs, traps, CLINT timer, UART, power-off | done |
+| 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
+| 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
+| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | in progress |
+| 6. Our own `init` and shell | not started |
+| 7. Size work to fit and shrink | not started |
+| 8. Publish | not started |
+
+What works today:
+
+- **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node. This is the only way to get an interactive shell right now.
+- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator, prints its whole boot log, and stops with `Kernel panic - not syncing: No working init found`, because we have no `init` yet. That is the Milestone 5 finish line; the last piece (#48) is being finished.
+- The packed page is about 984 KB with our kernel, which fits the cap with about 64 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+
+## How to use it
+
+Open `linux.html` in a recent desktop browser (Chrome 132+, Firefox 128+ or Safari 18+; it needs `DecompressionStream` and `Response.bytes()`). The page decompresses the kernel, boots it, and shows the console. Click the page and type.
+
+With the reference kernel: log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
+
+Keys:
+
+| Key | Action |
+|---|---|
+| F8 | Pause or resume. While paused, a panel shows registers, the boot timeline, a memory map and a hex view. |
+| F9 | While paused or running: execute one instruction and update the panel. |
+| Other keys | Go to the guest as serial input. Browser keys (F5, F12, Ctrl+V, zoom, Meta shortcuts) keep working. On a Mac laptop, hold Fn for F8 and F9. |
+
+The window keys for the memory view and the full list of controls are in `web/README.md`.
+
+After a power-off or a kernel panic the page leaves the last output on screen. There is no reboot, and after a panic the guest keeps spinning, so the tab keeps a CPU core busy until it is closed.
+
+## Building it
+
+Everything builds inside one Docker image (the RISC-V cross-compiler, `dtc`, Node.js, QEMU and the test tools). Nothing is installed on the host, and a Windows host does not need `make`.
+
+```
+make image        # build the toolchain image once (about 30 minutes)
+make ref-image    # fetch and verify the reference kernel image and device tree
+make kernel       # fetch, patch, configure and build our kernel (build/kernel/Image)
+make dtb          # compile dts/machine.dts into build/dts/machine.dtb
+make              # pack the page: build/linux.html, with a per-component size report
+make size         # same, and fail if the file is above 1,048,576 bytes
+make test         # run the test suite in the container (node --test)
+make help         # list every target
+```
+
+`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. Today they default to the reference kernel; once #48 lands they default to our own kernel (`build/kernel/Image`, `build/dts/machine.dtb`). Override them to pack either:
+
+```
+make KERNEL=build/kernel/Image DTB=build/dts/machine.dtb
+```
+
+On a Windows host with Git Bash, run a target inside the container instead, for example:
+
+```
+MSYS_NO_PATHCONV=1 docker run --rm -e LHTML_IN_CONTAINER=1 -v lhtml-kernel:/kbuild -v "$PWD":/work -w /work linuxhtml-tools make kernel
+```
+
+The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mount is case-insensitive and the kernel source has file names that differ only in case. See `kernel/README.md`.
+
+## Where things are
+
+| Path | What is there |
+|---|---|
+| `emulator/` | The RISC-V emulator: CPU (`cpu.js`, `rv32i.js`), memory and devices (`memory.js`, `uart.js`, CLINT, power-off syscon), the assembled machine (`machine.js`), the Node runner (`node-runner.js`), a disassembler. Plain JavaScript, readable, commented with why. |
+| `web/` | The page: HTML template, terminal model, run loop and keyboard map, the stage-1 unpacker. |
+| `kernel/` | How our kernel is built: pinned version, fetch script, config fragment (one why-comment per option), build script. Kernel source is never committed. |
+| `dts/` | Our hand-written device tree (`machine.dts`), what the kernel reads to find memory, CPU, timer and serial port. |
+| `userland/` | Our own `init` and shell (no libc), built as flat binaries. Empty until Milestone 6. |
+| `tools/` | Build tooling that ships: the page packer (`pack.js`), the zero-network check, flat-binary compiler wrapper, and the reference-image scripts. |
+| `tests/` | The test suite: RISC-V instruction tests, emulator and page tests, build-script tests. See `tests/README.md`. |
+| `docs/design.md` | The design document: goals, decisions, size budget, milestones, risks. The source of truth. |
+| `docs/notes/` | One notes file per milestone: what was explained, found and learned. |
+| `docs/SIZE.md` | Size log: the kernel baseline and every size-saving change. |
+| `docs/size-tricks.md` | Every size-reducing technique used, for anyone who wants to reuse them. |
+| `docs/specs/` | One spec per piece of work, with acceptance criteria. |
+
+## Limitations
+
+By design:
+
+- **No MMU.** This is a no-MMU kernel (`uClinux` style) with no memory protection: a wild pointer in any program can corrupt the kernel or other programs. There is no `fork`, only `vfork`, and programs are flat binaries built with our own wrapper, not desktop Linux programs.
+- **One CPU, 64 MiB of RAM, no network, no graphics, no persistent disk.** The root filesystem is an in-memory initramfs; nothing you do survives a reload.
+- **Our own small userland** (own `init`, shell and a few tools), not BusyBox or a full distribution.
+- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about 305 million instructions to reach the no-init panic.
+
+Today:
+
+- Our kernel has no `init`, so it panics at the end of boot. A shell needs Milestone 6.
+- The kernel is bigger than the size plan: our Image is 1,913,772 B raw and about 732 KB gzipped, against a design target of about 570 KiB gzipped. Cutting it is Milestone 7. The packed page still fits the 1 MiB cap.
+- The compressed instruction extension (C) is not implemented, so our kernel is built without it.
+- Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
+- Browser coverage: tested in Node and a simulated page; real-browser runs from disk (Chrome, Firefox, Safari) are still to be done.
+
+## Licence and sources
+
+Our code is MIT-licensed. The Linux kernel is GPL-2.0; the exact version (6.18.64), its checksum, our config and any patches are in `kernel/`, which is the source offer for the build. The reference image used in the early milestones is a third-party prebuilt kernel pinned by checksum in `tools/ref/`. A `LICENSE` file has not been added yet.
