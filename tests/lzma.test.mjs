@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { C1, REF_IMAGE, REPO, bytes, fixtureF, needsTerser, needsXz, needsXzBuild, pack, prng, unxz, xz } from './pack-page.mjs';
+import { C1, REF_IMAGE, REPO, bytes, fixtureF, needsTerser, needsXz, needsXzBuild, pack, payloadOf, prng, unxz, xz } from './pack-page.mjs';
 
 const C2 = ['--format=raw', '--riscv', '--lzma2=preset=9e'];
 const C3 = ['--format=raw', '--riscv', '--lzma2=preset=6,lc=1,lp=3,pb=4'];
@@ -151,9 +151,7 @@ needsTerser('L8 the payload of the pack of fixture F decodes to the DTB then the
     const out = join(dir, 'linux.html');
     const r = pack(REPO, join(dir, 'Image'), join(dir, 'dtb'), out);
     assert.equal(r.status, 0, `pack failed (${r.status}): ${r.stderr}`);
-    const found = readFileSync(out, 'latin1').match(/[A-Za-z0-9+/]{1000,}={0,2}/g) ?? [];
-    assert.equal(found.length, 1, `${found.length} base64 runs`);
-    const stream = Uint8Array.from(atob(found[0]), (c) => c.charCodeAt());
+    const stream = new Uint8Array(payloadOf(readFileSync(out)).X);
     assertDecodes(await decoder(), stream, Buffer.concat([F.dtb, F.image]), 'the payload');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

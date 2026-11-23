@@ -74,7 +74,7 @@ const FS = () => (assert.equal(IMAGE.indexOf(NOISE), -1, 'the stray sibling occu
 
 // The test's own attribution inputs for an image that holds the archive A (spec: marginal cost inside the one stream).
 function shares(p) {
-  const G = p.line.xz, B = p.line.base64, whole = xzLen(IMAGE), cut = xzLen(CUT);
+  const G = p.line.xz, B = p.line.payload, whole = xzLen(IMAGE), cut = xzLen(CUT);
   assert.equal(G, xzLen(Buffer.concat([DTB, IMAGE])), 'the xz line is the size of xz C1 over the DTB then the image');
   return { G, B, whole, cut, d: G - whole, u: whole - cut };
 }
@@ -108,7 +108,7 @@ needsTerser('R2 the in-file column adds up: JavaScript rows from the label lines
   assert.equal(r.emulator.file, l.emulator);
   assert.equal(r.inspector.file, l.inspector);
   assert.equal(r['page and unpacker'].file, l.html + l.code - l.emulator - l.inspector);
-  assert.equal(r.kernel.file + r['user programs'].file + r.dtb.file, l.base64);
+  assert.equal(r.kernel.file + r['user programs'].file + r.dtb.file, l.payload);
   assert.equal(r.total.file, l.total);
   assert.equal(sum(ROWS.slice(0, 6).map((n) => r[n].file)), l.total);
   assert.equal(r.total.file, statSync(p.out).size);

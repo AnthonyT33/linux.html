@@ -8,7 +8,6 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import zlib from 'node:zlib';
 import { REPO, needsTerser, pack } from './pack-page.mjs';
 
 const findings = async (text) => (await import('../tools/netcheck.js')).netcheck(text);
@@ -69,20 +68,24 @@ test('N6 allowed forms and near misses give no finding', async () => {
   ]) assert.deepStrictEqual(await findings(text), [], text);
 });
 
-test('N7 a 1,000-character base64 literal is skipped, and nothing else is', async () => {
-  const P = '//cdnfetchWorkerWebSocketEventSourcesendBeaconimportScriptsXMLHttpRequest' + 'A'.repeat(1000);
-  assert.deepStrictEqual(await findings(`<script>a="${P}"</script>`), [], 'the payload literal was scanned');
-  assert.deepStrictEqual(await ids(`a="https://x.example/";b="${P}"`), set('scheme'), 'a literal before the payload was swallowed, or the payload was scanned');
-  const mixed = await ids(`a="${'A'.repeat(600)}https://x.example/${'A'.repeat(600)}"`);
-  assert.ok(mixed.has('scheme'), `a long literal that is not pure base64 was skipped: ${[...mixed]}`);
-  assert.deepStrictEqual(await ids('self["XMLHttpRequest"]'), set('api'), 'a short pure-alphabet literal was skipped');
+test('N7 a block comment whose first character is not TAB, LF or printable ASCII is the payload and is skipped up to its first */, and nothing else is', async () => {
+  const body = 'https://x.example/ fetch( src=a';
+  const payload = `String(_=>{/*\x01${body}*/})`;
+  assert.deepStrictEqual(await findings(payload), [], 'the payload comment was scanned');
+  assert.deepStrictEqual(await ids(`${payload};fetch(u);/* b */`), set('api'), 'a statement after the payload comment was swallowed with it');
+  assert.deepStrictEqual(await ids(`a="https://x.example/";${payload}`), set('scheme'), 'a literal before the payload comment was swallowed, or the payload was scanned');
+  assert.deepStrictEqual(await ids('/* https://x.example/ */'), set('scheme'), 'a comment that starts with a space was skipped');
+  assert.deepStrictEqual(await findings(`/*\x80 https://x.example/ */`), [], 'a comment that starts with 0x80 was scanned');
 
-  let seed = 43;
-  const noise = Buffer.from(Array.from({ length: 2000 }, () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) & 255));
-  const gz = zlib.gzipSync(Buffer.concat([Buffer.from('https://x.example/ fetch'), noise]));
-  const Q = gz.toString('base64').replace(/=+$/, '');
-  assert.ok(Q.length > 1000 && /^[A-Za-z0-9+/]+$/.test(Q), 'fixture Q is not a long pure-alphabet run');
-  assert.deepStrictEqual(await findings(`a="${Q}"`), [], 'the payload was decoded and scanned');
+  for (const [name, c] of [['TAB', '\t'], ['LF', '\n'], ['0x20', ' '], ['A', 'A'], ['0x7E', '~']]) {
+    assert.ok(idsOf(await findings(`/*${c}${body}*/`)).has('scheme'), `a comment that starts with ${name} was skipped`);
+  }
+  for (const [name, c] of [['0x01', '\x01'], ['0x08', '\x08'], ['0x0B', '\x0b'], ['CR', '\r'], ['0x1F', '\x1f'], ['0x7F', '\x7f'], ['0x80', '\x80'], ['0x9F', '\x9f'], ['0xFF', '\xff']]) {
+    assert.deepStrictEqual(await findings(`/*${c}${body}*/`), [], `a comment that starts with ${name} was scanned`);
+  }
+
+  const P = '//cdnfetchWorkerWebSocketEventSourcesendBeaconimportScriptsXMLHttpRequest' + 'A'.repeat(1000);
+  assert.ok((await findings(`a="${P}"`)).length > 0, 'a 1,000-character base64 literal is still skipped');
 });
 
 test('N8 every finding is reported, not only the first', async () => {

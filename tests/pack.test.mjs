@@ -1,17 +1,18 @@
-// The packer tools/pack.js (issue #38, spec 0055): `node tools/pack.js IMAGE DTB OUT` builds ONE raw xz stream of DTB then
-// image (RISC-V BCJ, then LZMA2: chain C1 of tests/pack-page.mjs), base64 of it, and a page whose single classic script holds
-// the minified modules (web/lzma.js among them), the template's glue and the unpacker. Every test spawns the packer on a
-// fixture, runs the script of the output in node:vm (tests/pack-page.mjs) and checks what a browser would see. They need
-// terser and xz 5.6 or later with --riscv on PATH: in the container they fail without them, on a host they are skipped with
-// a hint. K2 and K8 decode the payload with the real xz binary and compare its size with xz C1. K8 also needs the reference
-// build (`make ref-image`). The full boot is pack-boot.test.mjs.
+// The packer tools/pack.js (issue #38, specs 0055 and 0056): `node tools/pack.js IMAGE DTB OUT` builds ONE raw xz stream X of DTB
+// then image (RISC-V BCJ, then LZMA2: chain C1 of tests/pack-page.mjs), writes it one byte per character into a block comment of
+// a windows-1252 page, and a page whose single classic script holds the minified modules (web/lzma.js among them), the template's
+// glue and the unpacker. Every test spawns the packer on a fixture, runs the script of the output through the browser simulation
+// of tests/pack-page.mjs (`browserScript`, in node:vm) and checks what a browser would see. They need terser and xz 5.6 or later
+// with --riscv on PATH: in the container they fail without them, on a host they are skipped with a hint. K2 and K8 read X back
+// with `payloadOf` and decode it with the real xz binary and compare its size with xz C1. K8 also needs the reference build
+// (`make ref-image`). The shape of the file is text-payload.test.mjs; the full boot is pack-boot.test.mjs.
 
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LABELS, REF_DTB, REF_IMAGE, REPO, fixtureF, needsBuild, needsTerser, openPage, pack, reportRows, unxz, xzC1 } from './pack-page.mjs';
+import { LABELS, REF_DTB, REF_IMAGE, REPO, fixtureF, needsBuild, needsTerser, pack, payloadOf, reportRows, roundTrip, unxz, xzC1 } from './pack-page.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'pack-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -33,51 +34,21 @@ const packF = () => packedF ??= (() => {
   return { out, stdout: r.stdout, file: readFileSync(out) };
 })();
 
-// Payload: the one run of base64 characters of at least 1,000 (padding included, it may be dropped).
-const runs = (file) => file.toString('latin1').match(/[A-Za-z0-9+/]{1000,}={0,2}/g) ?? [];
-const decode = (b64) => Buffer.from(atob(b64), 'latin1');
-const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
-
-// K1 and K8: boot gets the two parts byte for byte, as real Uint8Arrays, once, and a machine built from them equals one
-// built from the originals.
-async function roundTrip(out, image, dtb) {
-  const calls = [];
-  const page = openPage(out, { boot: (...a) => calls.push({ a, tags: a.map((x) => Object.prototype.toString.call(x)), copy: a.map((x) => Uint8Array.from(x ?? [])) }) });
-  try {
-    assert.equal(page.loadError, null, `loading the script threw: ${page.loadError?.stack}`);
-    await page.wait(() => calls.length > 0, 'boot was called');
-    await new Promise((r) => setTimeout(r, 100));
-    assert.equal(calls.length, 1, `boot was called ${calls.length} times`);
-    const [c] = calls;
-    assert.deepStrictEqual(c.tags, ['[object Uint8Array]', '[object Uint8Array]']);
-    assert.equal(c.copy[0].length, image.length, 'image length');
-    assert.equal(c.copy[1].length, dtb.length, 'dtb length');
-    assert.ok(same(c.copy[0], image), 'the first argument is not the image');
-    assert.ok(same(c.copy[1], dtb), 'the second argument is not the dtb');
-    const { machine } = await import('../emulator/machine.js');
-    const got = machine(c.a[0], c.a[1], () => {}), want = machine(image, dtb, () => {});
-    assert.equal(got.cpu.regs[11], want.cpu.regs[11], 'a1');
-    assert.ok(same(got.cpu.bus.ram, want.cpu.bus.ram), 'RAM differs');
-  } finally { page.close(); }
-}
-
-// The payload: one run of base64, a raw xz stream that real xz decodes (RISC-V BCJ, then LZMA2) to the DTB then the image, and
-// no larger than xz C1 of the same bytes.
+// The payload: the comment of the file, read back with the oracle of pack-page.mjs, is a raw xz stream that real xz decodes
+// (RISC-V BCJ, then LZMA2) to the DTB then the image, and no larger than xz C1 of the same bytes.
 function onePass(file, image, dtb) {
-  const found = runs(file);
-  assert.equal(found.length, 1, `${found.length} runs of 1,000 or more base64 characters`);
-  const stream = decode(found[0]), p = Buffer.concat([dtb, image]);
-  assert.ok(unxz(stream, '--riscv', '--lzma2').equals(p), 'the payload does not decode, with xz --riscv --lzma2, to the DTB then the image');
+  const { B, X } = payloadOf(file), p = Buffer.concat([dtb, image]);
+  assert.ok(unxz(X, '--riscv', '--lzma2').equals(p), 'the payload does not decode, with xz --riscv --lzma2, to the DTB then the image');
   const ref = xzC1(p);
-  assert.ok(stream.length <= ref.length, `xz ${stream.length} B is above the xz C1 size ${ref.length} B`);
-  return { xz: stream, b64: found[0] };
+  assert.ok(X.length <= ref.length, `xz ${X.length} B is above the xz C1 size ${ref.length} B`);
+  return { xz: X, B };
 }
 
 needsTerser('K1 the packed script calls boot once with the image and the DTB as Uint8Arrays, and a machine built from them equals one built from the originals', { timeout: 120000 }, async () => {
   await roundTrip(packF().out, F.image, F.dtb);
 });
 
-needsTerser('K2 the payload is one raw xz stream of the DTB then the image, no larger than xz C1, and the only base64 run', { timeout: 120000 }, () => {
+needsTerser('K2 the payload comment decodes to one raw xz stream of the DTB then the image, no larger than xz C1', { timeout: 120000 }, () => {
   onePass(packF().file, F.image, F.dtb);
 });
 
@@ -86,13 +57,13 @@ needsTerser('K3 the report has every row once in order, adds up to the file size
   const rows = reportRows(stdout);
   assert.deepStrictEqual(rows.map((r) => r[0]), LABELS, stdout);
   const r = Object.fromEntries(rows);
-  const { xz, b64 } = onePass(file, F.image, F.dtb);
+  const { xz, B } = onePass(file, F.image, F.dtb);
   assert.equal(r.image, 100003);
   assert.equal(r.dtb, 1536);
   assert.equal(r.xz, xz.length);
-  assert.equal(r.base64, b64.length);
+  assert.equal(r.payload, B.length);
   assert.equal(r.total, file.length);
-  assert.equal(r.html + r.code + r.base64, r.total);
+  assert.equal(r.html + r.code + r.payload, r.total);
   assert.equal(r['cap margin'], 1048576 - r.total);
   assert.equal(r['1e6 margin'], 1000000 - r.total);
   assert.ok(r.emulator > 0 && r.emulator < r.code, `emulator ${r.emulator}, code ${r.code}`);
@@ -101,20 +72,6 @@ needsTerser('K3 the report has every row once in order, adds up to the file size
   assert.ok(r.inspector <= 16384, `inspector is ${r.inspector} B, budget 16,384`);
   const page = r.html + r.code - r.emulator - r.inspector;
   assert.ok(page <= 10240, `page and unpacker are ${page} B, budget 10,240`);
-});
-
-needsTerser('K4 the output is printable ASCII and LF only, has one script that ends the file, and keeps the template before it', () => {
-  const { file } = packF();
-  const bad = file.findIndex((b) => b !== 0x0a && (b < 0x20 || b > 0x7e));
-  assert.equal(bad, -1, `byte 0x${file[bad]?.toString(16)} at offset ${bad}: ${JSON.stringify(file.subarray(Math.max(0, bad - 20), bad + 20).toString('latin1'))}`);
-  const text = file.toString('latin1');
-  assert.equal((text.match(/<script/gi) ?? []).length, 1);
-  assert.equal((text.match(/<script>/g) ?? []).length, 1);
-  assert.equal((text.match(/<\/script/gi) ?? []).length, 1);
-  assert.ok(text.endsWith('</script>'), 'the file does not end with </script>');
-  assert.ok(!text.includes('<!--'));
-  const template = readFileSync(join(REPO, 'web', 'template.html')).toString('latin1');
-  assert.equal(text.slice(0, text.indexOf('<script>')), template.slice(0, template.indexOf('<script>')));
 });
 
 // A copy of the sources the packer reads, laid out as in the repo, with every .js file's line endings set to `eol`.
@@ -188,7 +145,7 @@ needsTerser('K6 a build that cannot succeed exits non-zero with a message, write
   fails('a missing IMAGE', missing, undefined, { inputFiles: [join(missing, 'no-such-image'), inputs(missing)[1]] });
 });
 
-needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments, equal RAM, one xz stream no larger than xz C1, nothing for netcheck to find', { timeout: 300000 }, async (t) => {
+needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments, equal RAM, one xz stream no larger than xz C1, nothing for netcheck to find, and an escape overhead under 1%', { timeout: 300000 }, async (t) => {
   const image = new Uint8Array(readFileSync(REF_IMAGE)), dtb = new Uint8Array(readFileSync(REF_DTB));
   const out = join(mkdtempSync(join(work, 'ref-')), 'linux.html');
   const r = pack(REPO, REF_IMAGE, REF_DTB, out);
@@ -197,7 +154,10 @@ needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments,
   const rows = Object.fromEntries(reportRows(r.stdout));
   assert.equal(rows.dtb, 1536);
   assert.equal(rows.image, image.length);
-  onePass(readFileSync(out), image, dtb);
+  const { B, xz } = onePass(readFileSync(out), image, dtb);
+  const overhead = (B.length - xz.length) / xz.length;
+  t.diagnostic(`escape overhead ${B.length - xz.length} B, ${(overhead * 100).toFixed(3)}% of ${xz.length} B`);
+  assert.ok(overhead < 0.01, `the escapes cost ${(overhead * 100).toFixed(3)}% of the xz stream`);
   const { netcheck } = await import('../tools/netcheck.js');
   assert.deepStrictEqual(netcheck(readFileSync(out, 'latin1')), [], 'the reference output has a netcheck finding');
   await roundTrip(out, image, dtb);
