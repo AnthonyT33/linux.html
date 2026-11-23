@@ -6,7 +6,7 @@ Why from disk is its own test: browsers treat `file://` pages differently from w
 
 ## Prepare
 
-1. `make` (in the container: `docker run -e LHTML_IN_CONTAINER=1 -v lhtml-br:/br ... make`).
+1. `make ref-image`, then `make KERNEL=build/ref/Image DTB=build/dts/ref.dtb` (in the container: `docker run -e LHTML_IN_CONTAINER=1 -v lhtml-br:/br ... make ...`). These rows test the login build, so name the reference inputs: since #48 a plain `make` packs our own kernel, which has no login.
 2. `node tools/netcheck.js linux.html` exits 0 with no output.
 3. Record the SHA-256 and size of `linux.html`.
 4. Copy the file to each test machine and check the SHA-256 there.

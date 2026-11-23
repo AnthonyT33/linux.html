@@ -1,0 +1,88 @@
+// The device tree for our machine: only what a kernel needs to find each device
+// emulator/ provides. dts/README.md says which driver reads each node and what was
+// left out of the reference tree. Comments cost no bytes in the blob.
+/dts-v1/;
+
+// Root. RV32 addresses and sizes fit in one 32-bit cell each; dtc warns if these
+// are missing.
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	// Read by early boot (drivers/of/fdt.c). The 8250 OF earlycon and the serial core
+	// both take the UART from stdout-path, so the command line needs no console=.
+	chosen {
+		// Bare earlycon: the console from the first line, before the 8250 driver probes.
+		bootargs = "earlycon";
+		stdout-path = "/uart@10000000";
+	};
+
+	// Found by the early FDT memory scan (device_type, not compatible). RAM_BASE and
+	// DEFAULT_RAM_SIZE in emulator/memory.js. The full 64 MiB: the blob lies inside
+	// RAM and the kernel reserves it itself.
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x4000000>;
+	};
+
+	// Read by arch/riscv (cpu enumeration, and time_init for the timebase).
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		// machine.js ticks mtime once per step at 1 MIPS, and web/loop.js sleeps
+		// d / 1000 ms for d ticks.
+		timebase-frequency = <1000000>;
+
+		// The only hart. reg is the hart id, which machine() puts in a0 (0).
+		cpu@0 {
+			// Kept until a boot without it is verified on both kernels through poweroff.
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "riscv";
+			// What the emulator implements. 6.1 parses only this property.
+			riscv,isa = "rv32ima";
+
+			// The hart's local interrupt controller (drivers/irqchip/irq-riscv-intc.c):
+			// the parent of the software and timer interrupts the CLINT raises.
+			intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
+
+	// The serial port (emulator/uart.js), bound by 8250_of and the 8250 OF earlycon.
+	// No interrupts: the driver polls it (irq 0).
+	uart@10000000 {
+		compatible = "ns16550a";
+		reg = <0x10000000 0x100>;
+		// The port is refused without a non-zero clock; the device ignores the divisor.
+		clock-frequency = <0x1000000>;
+	};
+
+	// The timer (emulator/clint.js), bound by drivers/clocksource/timer-clint.c,
+	// which needs both cells: software interrupt (3) and timer interrupt (7).
+	clint@11000000 {
+		compatible = "riscv,clint0";
+		reg = <0x11000000 0x10000>;
+		interrupts-extended = <&intc 3 &intc 7>;
+	};
+
+	// The power-off register (emulator/syscon.js), as a regmap for the node below
+	// (drivers/mfd/syscon.c).
+	syscon: syscon@11100000 {
+		compatible = "syscon";
+		reg = <0x11100000 0x1000>;
+	};
+
+	// drivers/power/reset/syscon-poweroff.c: power-off writes value at offset in the
+	// regmap, and the machine stops with that value. A sibling, not a child of the
+	// syscon node: the only form verified through poweroff -f.
+	poweroff {
+		compatible = "syscon-poweroff";
+		regmap = <&syscon>;
+		offset = <0>;
+		value = <0x5555>;
+	};
+};

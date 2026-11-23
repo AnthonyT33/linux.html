@@ -10,12 +10,13 @@
 
 IMAGE ?= linuxhtml-tools
 
-# The kernel and device tree that `all` and `size` pack. Until Milestone 5 they
-# are the reference inputs `ref-image` makes. (IMAGE is the Docker image's
-# name, hence KERNEL.) On the host, an override must be a path under the repo,
-# because only the repo is mounted into the container.
-KERNEL ?= build/ref/Image
-DTB    ?= build/dts/ref.dtb
+# The kernel and device tree that `all` and `size` pack. Since Milestone 5 they
+# are our kernel and tree; run `make kernel` first. For the reference, pass
+# KERNEL=build/ref/Image DTB=build/dts/ref.dtb after `make ref-image`. (IMAGE is
+# the Docker image's name, hence KERNEL.) On the host, an override must be a
+# path under the repo, because only the repo is mounted into the container.
+KERNEL ?= build/kernel/Image
+DTB    ?= build/dts/machine.dtb
 
 # DOCKER is the common part of every host-side container run.
 # MSYS_NO_PATHCONV stops Git Bash on Windows rewriting /work into a Windows path.
@@ -25,22 +26,28 @@ ifeq ($(LHTML_IN_CONTAINER),1)
 RUN    :=
 RUN_IT :=
 RUN_BR :=
+RUN_K  :=
 else
 RUN    := $(DOCKER) $(IMAGE)
 RUN_IT := $(DOCKER) -it $(IMAGE)
 # RUN_BR also mounts the volume that holds the Buildroot tree and its output
 # (several GB, so not in the repo and not in the image).
 RUN_BR := $(DOCKER) -v lhtml-br:/br $(IMAGE)
+# RUN_K mounts the volume that holds our kernel tree and objects. Not the repo
+# mount: on Windows it is case-insensitive, and the kernel has file names that
+# differ only in case.
+RUN_K  := $(DOCKER) -v lhtml-kernel:/kbuild $(IMAGE)
 endif
 
 # Everything `make clean` deletes. Both are git-ignored build outputs.
 OUTPUTS := build linux.html
 
-# Not files: without this, a file named `test` or `clean` would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot
+# Not files: without this, a file named `test` or `clean` (or the kernel/ directory) would make make skip the recipe.
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
-all: ref-image ## Pack KERNEL and DTB into linux.html (tools/pack.js) and print its size report
+# Not `kernel`: that build takes minutes, so it stays a separate step.
+all: dtb ## Pack KERNEL (default build/kernel/Image, from make kernel) and DTB into linux.html and print its size report
 	@$(RUN) node tools/pack.js $(KERNEL) $(DTB) linux.html
 
 help: ## List the targets
@@ -69,12 +76,23 @@ node-boot: ## Fetch the reference Image and boot it on our emulator (emulator/no
 ref-image: ## Fetch and verify the reference Image and make build/dts/ref.dtb (no gcc, no boot)
 	@$(RUN) tools/ref-image.sh
 
+# Not -it, like ref-image. Nothing depends on it: make test never builds a kernel.
+kernel: ## Fetch, patch, configure and build the pinned kernel into build/kernel/Image
+	@$(RUN_K) kernel/build.sh
+
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
 
-# On the host this is three container runs: the riscv-tests build and the
-# reference inputs first (the boot test needs them), then node --test.
-test: riscv-tests ref-image ## Run the tests (node --test)
+# -a 64: machine() places the blob at 64 MiB - 192 - length, and a kernel given a
+# misaligned tree boots silently. dtc pads it and keeps totalsize equal to the
+# file length. mkdir runs in the same container run, so build/ has the same
+# owner as every other build output.
+dtb: ## Compile dts/machine.dts into build/dts/machine.dtb (dtc, padded to 64 B)
+	@$(RUN) sh -c 'mkdir -p build/dts && dtc -a 64 -I dts -O dtb -o build/dts/machine.dtb dts/machine.dts'
+
+# On the host this is four container runs: the riscv-tests build, the reference
+# inputs and our tree first (the tests need them), then node --test.
+test: riscv-tests ref-image dtb ## Run the tests (node --test)
 	@$(RUN) node --test
 
 # The report's `total` is the size of linux.html, so checking the file is the
