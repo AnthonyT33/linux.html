@@ -29,11 +29,16 @@
 #
 # Add -O2/-Os etc. yourself; they come after ours, so they win. The flthdr check
 # at the end fails loudly if elf2flt ever stops producing a GOT-PIC binary.
+#
+# FLATCC_ELF=1 builds a plain static ELF instead (for qemu-riscv32 tests) with
+# the same compile flags, so the code tested there is the code that gets
+# flattened. It drops only the elf2flt parts and the checks on the .flt.
 set -eu
 
 CC="${FLATCC_CC:-riscv32-buildroot-linux-uclibc-gcc}"
 FLTHDR="${FLATCC_FLTHDR:-riscv32-buildroot-linux-uclibc-flthdr}"
 B="-ffreestanding -fPIC -mno-relax -nostdlib -static -march=rv32ima -mabi=ilp32"
+[ "${FLATCC_ELF:-}" = 1 ] && exec "$CC" $B "$@"
 
 out=
 prev=
