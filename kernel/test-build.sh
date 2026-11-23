@@ -223,12 +223,12 @@ mergeok() {
   case "$m" in *"|$K/config.fragment") ;; *) return 1;; esac
 }
 
-# initramfs_listing FILE: which of dev, dev/console, init, bin, bin/sh, proc, tmp appear as `cpio -tv` lines (ls -l shape) in that
+# initramfs_listing FILE: which of dev, dev/console, init, bin, bin/sh, bin/cat, bin/dmesg, bin/ls, bin/mkdir, bin/rm, proc, tmp appear as `cpio -tv` lines (ls -l shape) in that
 # order, each only after the one before it; dev/console only counts when its line starts with c.
 initramfs_listing() {
   awk '
-    BEGIN { split("dev dev/console init bin bin/sh proc tmp", want, " ") }
-    /^[-dclbps][-rwxsStT]+ / && k < 7 {
+    BEGIN { split("dev dev/console init bin bin/sh bin/cat bin/dmesg bin/ls bin/mkdir bin/rm proc tmp", want, " ") }
+    /^[-dclbps][-rwxsStT]+ / && k < 12 {
       w = want[k + 1]
       if ($0 ~ (" " w "$") && (w != "dev/console" || substr($0, 1, 1) == "c")) { got = got (k ? " " : "") w; k++ }
     }
@@ -556,6 +556,9 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   need "exit 0" test "$rrc" -eq 0
   need "/work/build/userland/init.flt exists (run make userland)" test -f /work/build/userland/init.flt
   need "/work/build/userland/sh.flt exists (run make userland)" test -f /work/build/userland/sh.flt
+  for tool in cat dmesg ls mkdir rm; do
+    need "/work/build/userland/$tool.flt exists (run make userland)" test -f "/work/build/userland/$tool.flt"
+  done
   need "Image is not empty" nonempty "$RT/r/build/kernel/Image"
   for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y' \
            'CONFIG_PHYS_RAM_BASE_FIXED=y' 'CONFIG_PHYS_RAM_BASE=0x80000000' 'CONFIG_CLINT_TIMER=y' \
@@ -567,7 +570,7 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   done
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
   need "vmlinux is RISC-V" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'RISC-V'"
-  need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh proc tmp"
+  need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, bin/cat, bin/dmesg, bin/ls, bin/mkdir, bin/rm, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh bin/cat bin/dmesg bin/ls bin/mkdir bin/rm proc tmp"
   fin
   echo "  cold: $(tail -n 1 "$RT/o")"
   cp "$RT/r/build/kernel/Image" "$RT/Image1" 2>/dev/null
