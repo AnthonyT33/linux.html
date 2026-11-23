@@ -7,7 +7,7 @@
 #
 # KERNEL_REAL_BUILD=1 also runs a real cold and warm kernel build and checks its
 # result (R1 to R5): it needs the network or a cached tarball, about 1.5 GB of
-# space and minutes, and /work/build/userland/hello.flt (make userland) because
+# space and minutes, and /work/build/userland/init.flt and sh.flt (make userland) because
 # the committed fragment packs the initramfs from /work/userland/initramfs.list.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -223,12 +223,12 @@ mergeok() {
   case "$m" in *"|$K/config.fragment") ;; *) return 1;; esac
 }
 
-# initramfs_listing FILE: which of dev, dev/console, init, bin, proc, tmp appear as `cpio -tv` lines (ls -l shape) in that
+# initramfs_listing FILE: which of dev, dev/console, init, bin, bin/sh, proc, tmp appear as `cpio -tv` lines (ls -l shape) in that
 # order, each only after the one before it; dev/console only counts when its line starts with c.
 initramfs_listing() {
   awk '
-    BEGIN { split("dev dev/console init bin proc tmp", want, " ") }
-    /^[-dclbps][-rwxsStT]+ / && k < 6 {
+    BEGIN { split("dev dev/console init bin bin/sh proc tmp", want, " ") }
+    /^[-dclbps][-rwxsStT]+ / && k < 7 {
       w = want[k + 1]
       if ($0 ~ (" " w "$") && (w != "dev/console" || substr($0, 1, 1) == "c")) { got = got (k ? " " : "") w; k++ }
     }
@@ -554,7 +554,8 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   rrun
   t "R1 cold real build: an RV32 no-MMU M-mode Image with the wanted options"
   need "exit 0" test "$rrc" -eq 0
-  need "/work/build/userland/hello.flt exists (run make userland)" test -f /work/build/userland/hello.flt
+  need "/work/build/userland/init.flt exists (run make userland)" test -f /work/build/userland/init.flt
+  need "/work/build/userland/sh.flt exists (run make userland)" test -f /work/build/userland/sh.flt
   need "Image is not empty" nonempty "$RT/r/build/kernel/Image"
   for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y' \
            'CONFIG_PHYS_RAM_BASE_FIXED=y' 'CONFIG_PHYS_RAM_BASE=0x80000000' 'CONFIG_CLINT_TIMER=y' \
@@ -566,21 +567,21 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   done
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
   need "vmlinux is RISC-V" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'RISC-V'"
-  need "stdout lists dev, dev/console (a c line), init, bin, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin proc tmp"
+  need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh proc tmp"
   fin
   echo "  cold: $(tail -n 1 "$RT/o")"
   cp "$RT/r/build/kernel/Image" "$RT/Image1" 2>/dev/null
   cp "$RT/r/build/kernel/initramfs.cpio" "$RT/initramfs1.cpio" 2>/dev/null
   rm -f "$RT/kb/out/usr/initramfs_data.cpio"
-  sleep 1; touch /work/build/userland/hello.flt
+  sleep 1; touch /work/build/userland/init.flt
   rrun KBUILD_BUILD_TIMESTAMP=@12345
   # kbuild always rebuilds these two (build number and date), so they are the only CC lines allowed.
-  t "R2 warm real build with a touched hello.flt and a caller timestamp: only the version objects recompile, the Image and the initramfs archive are identical"
+  t "R2 warm real build with a touched init.flt and a caller timestamp: only the version objects recompile, the Image and the initramfs archive are identical"
   need "exit 0" test "$rrc" -eq 0
   need "no '  CC ' line except init/version.o and init/version-timestamp.o" test -z "$(grep '^  CC ' "$RT/o" | grep -vE '^  CC +init/(version|version-timestamp)\.o *$')"
   need "Image identical to the cold build's" cmp -s "$RT/Image1" "$RT/r/build/kernel/Image"
   need "the regenerated initramfs.cpio is not empty" nonempty "$RT/r/build/kernel/initramfs.cpio"
-  need "initramfs.cpio identical to the cold build's although hello.flt was touched and the caller set KBUILD_BUILD_TIMESTAMP=@12345" cmp -s "$RT/initramfs1.cpio" "$RT/r/build/kernel/initramfs.cpio"
+  need "initramfs.cpio identical to the cold build's although init.flt was touched and the caller set KBUILD_BUILD_TIMESTAMP=@12345" cmp -s "$RT/initramfs1.cpio" "$RT/r/build/kernel/initramfs.cpio"
   fin
   echo "  warm: $(tail -n 1 "$RT/o")"
 
