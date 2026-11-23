@@ -1,6 +1,6 @@
 /* Checker program for tests/sys.test.mjs. It uses only userland/sys.h plus the constants below,
    and runs as a static RV32 ELF under qemu-riscv32. The first argument picks a mode. The modes
-   files, pipes, procs and privileged print one "PASS name" or "FAIL name" line per check and then
+   files, pipes, procs, zombie and privileged print one "PASS name" or "FAIL name" line per check and then
    DONE; args and exit print what the test reads. The check names are what the test file looks for. */
 #include "sys.h"
 
@@ -10,7 +10,6 @@
 #define O_DIRECTORY 0200000
 #define AT_REMOVEDIR 0x200
 #define P_PID 1
-#define WEXITED 4
 #define CLD_EXITED 1
 
 static long buf[128]; /* 512 bytes, word aligned for getdents64 */
@@ -171,6 +170,25 @@ static void mode_procs(char **envp)
     chk("failed_execve_is_enoent_then_exit_5", si[2] == CLD_EXITED && si[5] == 5);
 }
 
+static void mode_zombie(void)
+{
+    long pid, second;
+
+    pid = vfork();
+    if (pid == 0)
+        exit(9);
+    chk("kill_zero_sees_unreaped_child", kill(pid, 0) == 0);
+    chk("waitid_pid_ok", waitid(P_PID, pid, si, WEXITED) == 0);
+    chk("siginfo_status_is_9", si[5] == 9);
+    chk("kill_zero_after_reap_is_esrch", kill(pid, 0) == -3);
+
+    second = vfork();
+    if (second == 0)
+        exit(4);
+    chk("waitid_all_ok", waitid(P_ALL, 0, si, WEXITED) == 0);
+    chk("siginfo_pid_is_second_child", si[3] == second);
+}
+
 static void mode_privileged(const char *dir)
 {
     long m = mount("none", dir, "tmpfs", 0, 0);
@@ -198,6 +216,8 @@ int main(int argc, char **argv, char **envp)
         mode_pipes();
     else if (!scmp(argv[1], "procs"))
         mode_procs(envp);
+    else if (!scmp(argv[1], "zombie"))
+        mode_zombie();
     else if (!scmp(argv[1], "privileged") && argc > 2)
         mode_privileged(argv[2]);
     else {

@@ -168,6 +168,12 @@ gated('AC8b: a child\'s stdout goes through a dup3d pipe, a failed execve is -EN
   }
 });
 
+gated('kill(pid, 0) is 0 for a child that exited but was not waited for and -ESRCH once waitid reaped it, and waitid(P_ALL) reports the next child pid', needRun, () => {
+  const r = runq(prog('sys-check'), ['zombie']);
+  assertChecks(r, ['kill_zero_sees_unreaped_child', 'waitid_pid_ok', 'siginfo_status_is_9', 'kill_zero_after_reap_is_esrch',
+    'waitid_all_ok', 'siginfo_pid_is_second_child']);
+});
+
 gated('AC9: mount and syslog reach the kernel: a permission error or success, never ENOSYS', needRun, () => {
   const r = runq(prog('sys-check'), ['privileged', fresh()]);
   assertChecks(r, ['mount_reaches_kernel', 'syslog_reaches_kernel']);
