@@ -119,6 +119,14 @@ function assertWalks(buf, label) {
   assert.ok(w.nonzero >= 1, `${label}: the GOT walk saw no non-zero entry`);
 }
 
+// The programs the tree ships: hello (kept for the sys tests), init and sh (milestone 6), plus whatever a test adds.
+function programs(t) {
+  const names = readdirSync(join(t, 'userland')).filter((f) => f.endsWith('.c')).map((f) => f.slice(0, -2)).sort();
+  for (const p of ['hello', 'init', 'sh']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
+  return names;
+}
+const sizeOf = (t, p) => `${p}.flt: ${statSync(out(t, `${p}.flt`)).size}`;
+
 const eFlags = (file) => readFileSync(file).readUInt32LE(36);
 const isElf = (file) => readFileSync(file).subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
 const sizeLines = (stdout) => stdout.split('\n').map((l) => /^(\S+\.flt): (\d+)$/.exec(l)).filter(Boolean).map((m) => [m[1], Number(m[2])]);
@@ -154,8 +162,9 @@ gated('AC2: hello.flt has a valid header (bFLT rev 4, GOT-PIC, stack 0x2000, dat
   t.diagnostic(`hello.flt: ${file.length} bytes`);
 });
 
-gated('AC3: the loader\'s GOT walk accepts hello.flt: a terminator before data_end, entries inside the program', needBuild, () => {
-  assertWalks(readFileSync(out(builtTree().t, 'hello.flt')), 'hello.flt');
+gated('AC3: the loader\'s GOT walk accepts the .flt of every program (hello, init, sh): a terminator before data_end, entries inside the program', needBuild, () => {
+  const { t } = builtTree();
+  for (const p of programs(t)) assertWalks(readFileSync(out(t, `${p}.flt`)), `${p}.flt`);
 });
 
 // Each fixture has its own _start doing a raw write ecall, so neither depends on sys.h.
@@ -288,7 +297,8 @@ gated('AC6: a new two.c dropped into userland/ gets a .flt and an .elf, a size l
   for (const f of ['two.flt', 'two.elf']) assert.ok(existsSync(out(t, f)), `${f} was not built`);
   assertWalks(readFileSync(out(t, 'two.flt')), 'two.flt');
   const lines = sizeLines(r.stdout);
-  assert.deepEqual(lines.map(([name]) => name).sort(), ['hello.flt', 'two.flt'], `size lines:\n${r.stdout}`);
+  assert.ok(programs(t).includes('two'), 'two.c is not in the tree');
+  assert.deepEqual(lines.map(([name]) => name).sort(), programs(t).map((p) => `${p}.flt`), `size lines:\n${r.stdout}`);
   for (const [name, bytes] of lines) assert.equal(bytes, statSync(out(t, name)).size, `${name}: the size line is not the file's byte count`);
   const q = runq(out(t, 'two.elf'));
   assert.deepEqual([q.stdout, q.stderr, q.status], ['two\n', '', 3]);
@@ -309,7 +319,7 @@ gated('AC8: a second make rebuilds nothing but still prints the size line; a new
   const again = builds(t);
   assert.equal(mt('hello.flt'), before.flt, 'hello.flt was rebuilt with nothing changed');
   assert.equal(mt('hello.elf'), before.elf, 'hello.elf was rebuilt with nothing changed');
-  assert.deepEqual(sizeLines(again.stdout), [['hello.flt', statSync(out(t, 'hello.flt')).size]], `second run stdout:\n${again.stdout}`);
+  assert.deepEqual(sizeLines(again.stdout).map(([name, bytes]) => `${name}: ${bytes}`).sort(), programs(t).map((p) => sizeOf(t, p)), `second run stdout:\n${again.stdout}`);
   const future = new Date(Date.now() + 2000);
   utimesSync(join(t, 'userland', 'sys.h'), future, future);
   builds(t);
