@@ -29,10 +29,8 @@
 export function unlzma(s) {
   const o = [], P = new Uint16Array(1846 + 0x300 * 16);
   let q = 0, R, C, lc, lp, pb, st, r0, r1, r2, r3, c;
-  const next = () => {
-    if (q < s.length) return s[q++];
-    throw Error('truncated');
-  };
+  // Past the end of a typed array s[q] is undefined, so 0() throws TypeError.
+  const next = () => s[q++] ?? 0();
   // The chunk header's sizes are big-endian 16-bit values minus one.
   const be16 = () => next() * 256 + next() + 1;
   // Range coder state is kept in plain numbers, not int32: R and C stay
@@ -80,7 +78,7 @@ export function unlzma(s) {
     const stop = q + at;
     // The coder restarts in every LZMA chunk: one 0 byte, then 4 bytes of
     // code. The 0 byte is read into C too, where it adds nothing.
-    C = 0, R = 0xFFFFFFFF;
+    C = 0, R = -1 >>> 0;
     for (let i = 5; i--;) C = C * 256 + next();
     while (o.length < end) {
       const n = o.length, ps = n & (1 << pb) - 1;
@@ -132,13 +130,7 @@ export function unlzma(s) {
           if (slot < 14) r0 += tree(688 + r0 - slot, k, 1);
           else {
             // Direct bits: fixed 50% probability, no model.
-            for (let i = k - 4; i--;) {
-              R = R >>> 1;
-              const y = C >= R;
-              if (y) C -= R;
-              r0 += y << i + 4;
-              norm();
-            }
+            for (let i = k - 4; i--; norm()) if (C >= (R >>>= 1)) C -= R, r0 += 1 << i + 4;
             r0 += tree(803, 4, 1);
           }
         }
