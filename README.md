@@ -29,7 +29,7 @@ What works today:
 
 ## How to use it
 
-Open `linux.html` in a recent desktop browser (Chrome 132+, Firefox 128+ or Safari 18+; it needs `DecompressionStream` and `Response.bytes()`). The page decompresses the kernel, boots it, and shows the console. Click the page and type.
+Open `linux.html` in any current desktop browser. The page decompresses the kernel with its own LZMA2 decoder (no browser decompression API), boots it, and shows the console. Click the page and type.
 
 With our kernel: type at the `# ` prompt (there is no login). With the reference kernel (`linux-ref.html`, from `make ref-html`): log in as `root` at the `buildroot login:` prompt, then use the shell. Paste works. The terminal is a plain text model (no colours, 1,000 lines of scrollback).
 
@@ -79,7 +79,7 @@ The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mo
 | Path | What is there |
 |---|---|
 | `emulator/` | The RISC-V emulator: CPU (`cpu.js`, `rv32i.js`), memory and devices (`memory.js`, `uart.js`, CLINT, power-off syscon), the assembled machine (`machine.js`), the Node runner (`node-runner.js`), a disassembler. Plain JavaScript, readable, commented with why. |
-| `web/` | The page: HTML template, terminal model, run loop and keyboard map, the stage-1 unpacker. |
+| `web/` | The page: HTML template, terminal model, run loop and keyboard map, the LZMA2 decoder and the unpacker. |
 | `kernel/` | How our kernel is built: pinned version, fetch script, config fragment (one why-comment per option), build script. Kernel source is never committed. |
 | `dts/` | Our hand-written device tree (`machine.dts`), what the kernel reads to find memory, CPU, timer and serial port. |
 | `userland/` | Our own `init` and shell (no libc), built as flat binaries.  |
