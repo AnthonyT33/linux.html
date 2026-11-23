@@ -53,6 +53,7 @@ Everything builds inside one Docker image (the RISC-V cross-compiler, `dtc`, Nod
 make image        # build the toolchain image once (about 30 minutes)
 make ref-image    # fetch and verify the reference kernel image and device tree
 make kernel       # fetch, patch, configure and build our kernel (build/kernel/Image)
+make kernel-size  # where that kernel's bytes go (build/kernel/breakdown.md)
 make dtb          # compile dts/machine.dts into build/dts/machine.dtb
 make              # pack the page: linux.html, with a per-component size report
 make size         # same, and fail if the file is above 1,048,576 bytes
@@ -71,7 +72,7 @@ On a Windows host with Git Bash, run a target inside the container instead, for 
 MSYS_NO_PATHCONV=1 docker run --rm -e LHTML_IN_CONTAINER=1 -v lhtml-kernel:/kbuild -v "$PWD":/work -w /work linuxhtml-tools make kernel
 ```
 
-The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mount is case-insensitive and the kernel source has file names that differ only in case. See `kernel/README.md`.
+The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mount is case-insensitive and the kernel source has file names that differ only in case. `make kernel-size` reads the built tree there and writes a breakdown of the kernel by subsystem, object, symbol and printk string. See `kernel/README.md`.
 
 ## Where things are
 

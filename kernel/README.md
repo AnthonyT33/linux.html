@@ -7,6 +7,7 @@ Everything needed to rebuild our kernel from the pinned mainline release. Kernel
 - `config.fragment`: the options we set on top of `make tinyconfig`, one why-comment each.
 - `patches/`: our kernel patches, if any (the directory does not exist until the first one).
 - `build.sh`: fetch, patch, configure and build, in the toolchain container.
+- `breakdown.sh`: where the built kernel's bytes go (below, "Size breakdown").
 
 ## Building
 
@@ -82,9 +83,40 @@ Every option line in `config.fragment` has its own why-comment directly above it
 
 The last line is checked even without a trailing newline. A CRLF fragment means the same as its LF form: one trailing CR is stripped from each line before the check, CRs are stripped from the final `.config`, and messages never include a CR.
 
+## Size breakdown
+
+    make kernel-size
+
+On a Windows host without `make`:
+
+    MSYS_NO_PATHCONV=1 docker run --rm -e LHTML_IN_CONTAINER=1 -v lhtml-kernel:/kbuild -v "$PWD":/work -w /work linuxhtml-tools make kernel-size
+
+`breakdown.sh` reads the tree the last `make kernel` left in the volume and builds nothing, so run `make kernel` first. It reads `out/vmlinux`, `out/vmlinux.a`, each `lib.a` under `out/` and `out/arch/riscv/boot/Image`, and writes nothing there or in the cwd. A missing input stops it with a message naming the path and `make kernel`, and leaves no document. It writes `build/kernel/breakdown.md` and prints the same bytes. The document has four tables, each sorted by size, largest first, with ties in name order:
+
+- **Subsystems**: one row per directory, cut to its first two components (`init`, `kernel/time`, `drivers/tty`, `arch/riscv`), with its number of objects and their Text, Data, Bss and Image bytes; then `linker and padding`, then `total`.
+- **Objects (top 30)**: the 30 largest objects by Image bytes.
+- **Symbols (top 30)**: the 30 largest symbols in `vmlinux` (`nm --size-sort`) of the types that take Image bytes (`T t D d R r G g W V`; bss is left out).
+- **Strings**: two rows, `printk with level` and `all strings`, with their count, raw bytes, share of the Image, and gzip marginal.
+
+Every `%` is against the Image file's bytes, except `% of gzip`.
+
+**How objects are sized, and the error.** The objects are every member of `vmlinux.a` (built-in objects are linked whole), plus each `lib.a` member that defines a global name `vmlinux` also defines (a `lib.a` member is linked only when something uses it). A file in both archives counts once. Their sizes are Berkeley `size` of each object before linking: Text is code and read-only data, Data is other sections with contents, Bss is sections without contents, and Image = Text + Data, because bss is not in the Image. `linker and padding` = the Image's bytes minus the objects' Image bytes, so the column adds up to the Image exactly. That row holds alignment gaps, data the linker makes, objects linked outside `vmlinux.a` (`init/version-timestamp.o`), and, with a minus sign, input the linker throws away. Our config has `LD_DEAD_CODE_DATA_ELIMINATION=y`, so the linker drops every function and data item nothing uses (`--gc-sections`). On our tree that makes the row large and negative (about a quarter of the Image). The object and subsystem figures are therefore an upper bound on what each object ships. The Symbols table and the Strings rows are read after linking, so they are exact. A `lib.a` member whose global names are all defined elsewhere as well would be miscounted.
+
+**How strings are counted, and the error.** The Image is split at every NUL. A record is a run of non-NUL bytes that ends at a NUL, so a run at the end of the file with no NUL is not one. The linker merges identical strings, so each one counts once, as it ships.
+
+- `printk with level` is a lower bound: records that start with KERN_SOH (0x01) and a level `0` to `7` or `c`, then only TAB, LF or 0x20 to 0x7e. It misses `printk` without a level, `dev_*` formats, panic and BUG texts, other string arguments, and a format the linker tail-merged into another string.
+- `all strings` is an upper bound: those, plus every record of 8 or more bytes made only of TAB, LF or 0x20 to 0x7e. It also counts strings that are not printk (sysfs names, option strings, the programs' strings in the initramfs) and the rare printable run in code or data.
+
+Raw adds one byte per record for its NUL. The gzip marginal is gzip(Image) minus gzip(the Image with those records and their NULs cut out), both `gzip -9n`: the same marginal method as `make size`'s table.
+
 ## Tests
 
 `test-fetch.sh` tests `fetch.sh`. `test-build.sh` tests `build.sh` with fakes only (a fake tarball, stub `make` and `wget`, the real GNU `patch`), so it takes seconds and needs no network. `KERNEL_REAL_BUILD=1` adds a real cold and warm build, which needs the network or a cached tarball, about 1.5 GB of space and minutes:
 
     docker run --rm -v "$PWD":/work -w /work linuxhtml-tools sh kernel/test-build.sh
     docker run --rm -v "$PWD":/work -w /work linuxhtml-tools env KERNEL_REAL_BUILD=1 sh kernel/test-build.sh
+
+`test-breakdown.sh` tests `breakdown.sh` on a small fixture tree of real RV32 objects it builds itself, so it needs no kernel build. `KERNEL_REAL_BUILD=1` also runs the script on the real volume, after `make kernel` (details in `tests/README.md`):
+
+    docker run --rm -e LHTML_IN_CONTAINER=1 -v "$PWD":/work -w /work linuxhtml-tools sh kernel/test-breakdown.sh
+    docker run --rm -e KERNEL_REAL_BUILD=1 -e LHTML_IN_CONTAINER=1 -v lhtml-kernel:/kbuild -v "$PWD":/work -w /work linuxhtml-tools sh kernel/test-breakdown.sh
