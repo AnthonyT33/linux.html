@@ -92,7 +92,9 @@ shape_needs() {  # shape_needs DOC: the document's shape, as need lines
 }
 
 # --- the fixture tree ---------------------------------------------------------
-# One counted or uncounted object per row. ar: v = vmlinux.a, l = lib/lib.a, a = arch/riscv/lib/lib.a.
+# One counted or uncounted object per row. ar: the archives holding it, as letters: v = vmlinux.a,
+# l = lib/lib.a, a = arch/riscv/lib/lib.a. As on Linux 6.18, where the top-level Makefile links every
+# lib.a into vmlinux.a, the linked lib members (vl, va) are in both archives; the unlinked ones are lib.a only.
 # cnt: y = linked into vmlinux, n = a lib.a member nothing references. C O D B are the bytes of the
 # code, read-only, data and bss sections. tk ok dk bk are the nm letters of each section's one symbol
 # (- when the section is empty). ref is a symbol the data section points at (it is the first word of D);
@@ -121,9 +123,9 @@ drivers/of    drivers/of/fdt.o                        v y 2800  500  300   0    
 mm            mm/zeta.o                               v y 2000  100  300   0     T  r  d  -  -               -
 fs            fs/alpha.o                              v y 1800  400  200   0     W  r  d  -  -               -
 lib           lib/string.o                            v y 1300  100  0     0     T  r  -  -  -               -
-lib           lib/used.o                              l y 2600  40   20    0     T  r  d  -  -               lib_used_fn
+lib           lib/used.o                              vl y 2600  40   20    0     T  r  d  -  -               lib_used_fn
 arch/riscv    arch/riscv/kernel/head.o                v y 900   60   200   8192  T  r  d  b  riscv_memcpy_fn -
-arch/riscv    arch/riscv/lib/memcpy.o                 a y 3052  0    0     0     T  -  -  -  -               riscv_memcpy_fn
+arch/riscv    arch/riscv/lib/memcpy.o                 va y 3052  0    0     0     T  -  -  -  -               riscv_memcpy_fn
 drivers/base  drivers/base/core.o                     v y 2200  150  250   8     T  r  d  b  -               -
 drivers/base  drivers/base/dd.o                       v y 1400  90   130   0     t  r  d  -  -               -
 kernel/irq    kernel/irq/handle.o                     v y 1252  60   140   0     T  r  d  -  -               -
@@ -168,10 +170,10 @@ while read -r key path ar cnt C O D B tk ok dk bk ref def; do
 done < "$G/tbl"
 (
   cd "$OUT" || exit 1
-  "${P}ar" cDPrST vmlinux.a $(awk '$3 == "v" { print $2 }' "$G/tbl")
+  "${P}ar" cDPrST vmlinux.a $(awk '$3 ~ /v/ { print $2 }' "$G/tbl")
   # lib.a keeps a symbol index (s, as kbuild's own lib.a rule does): ld takes only the members something references.
-  "${P}ar" cDPrsT lib/lib.a $(awk '$3 == "l" { print $2 }' "$G/tbl")
-  "${P}ar" cDPrsT arch/riscv/lib/lib.a $(awk '$3 == "a" { print $2 }' "$G/tbl")
+  "${P}ar" cDPrsT lib/lib.a $(awk '$3 ~ /l/ { print $2 }' "$G/tbl")
+  "${P}ar" cDPrsT arch/riscv/lib/lib.a $(awk '$3 ~ /a/ { print $2 }' "$G/tbl")
   "${P}ld" -e 0 -o vmlinux --whole-archive vmlinux.a --no-whole-archive lib/lib.a arch/riscv/lib/lib.a
 ) || { echo "fixture: archiving or linking failed"; exit 2; }
 
@@ -281,6 +283,8 @@ fixture_ok() {
   [ -n "$(head -n "$TOPN" "$G/e_objs_all" | grep -F "$big|")" ] || bad_fix "the bss-heavy object is not in the top $TOPN"
   [ -n "$(head -n "$TOPN" "$G/e_objs_all" | grep -F 'lib/used.o|')" ] || bad_fix "lib/used.o is not in the top $TOPN"
   [ -n "$(head -n "$TOPN" "$G/e_objs_all" | grep -F 'arch/riscv/lib/memcpy.o|')" ] || bad_fix "arch/riscv/lib/memcpy.o is not in the top $TOPN"
+  [ "$(awk '$3 ~ /v/ && $3 ~ /[la]/' "$G/tbl" | wc -l | tr -d ' ')" -ge 2 ] || bad_fix "fewer than 2 lib members are in both vmlinux.a and their lib.a"
+  [ -n "$(awk '$3 ~ /[la]/ && $3 !~ /v/ && $4 == "n"' "$G/tbl")" ] || bad_fix "no lib.a-only member for the lib.a filter"
   [ -n "$(awk -v m="$max_img" '$4 == "n" && $5 > m' "$G/tbl")" ] || bad_fix "an unreferenced lib.a member must be large enough to rank first if counted"
 }
 echo "$GAP" > "$G/gap"
