@@ -26,7 +26,7 @@ onhost() {  # onhost TARGET: run make as if on the host, with the stub docker
 
 # --- help lists every target with a description -----------------------------
 inside help > "$T/help" 2>&1
-for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb; do
+for t in help shell test size clean all image qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb userland; do
   grep -Eq "^ *$t +[A-Za-z]" "$T/help" && ok "help lists $t" || bad "help lists $t"
 done
 
@@ -152,6 +152,22 @@ log="$(cat "$T/docker.log" 2>/dev/null)"
 case "$log" in *"linuxhtml-tools"*"dtc"*"dts/machine.dts"*) ok "host dtb: runs dtc on dts/machine.dts in the image";; *) bad "host dtb: runs dtc on dts/machine.dts in the image (got: $log)";; esac
 runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
 case "$log" in *" -it "*) bad "host dtb: is not interactive (got: $log)";; *) [ "$runs" = 1 ] && ok "host dtb: one non-interactive container run" || bad "host dtb: one non-interactive container run (runs: '$runs')";; esac
+
+# userland builds in the container like dtb: one run, never with -it, and the recipe is the sub-make in userland/.
+rm -f "$T/docker.log"
+onhost userland > /dev/null 2>&1
+log="$(cat "$T/docker.log" 2>/dev/null)"
+case "$log" in *"linuxhtml-tools make -C userland"*) ok "host userland: runs make -C userland in the image";; *) bad "host userland: runs make -C userland in the image (got: $log)";; esac
+runs="$(grep -c . "$T/docker.log" 2>/dev/null)"
+case "$log" in *" -it "*) bad "host userland: is not interactive (got: $log)";; *) [ "$runs" = 1 ] && ok "host userland: one non-interactive container run" || bad "host userland: one non-interactive container run (runs: '$runs')";; esac
+
+# In the container the target must build although a userland/ directory exists (it is not a file target), and print the .flt size.
+rm -rf build/userland
+inside userland > "$T/userland" 2>&1; rc=$?
+{ [ "$rc" -eq 0 ] && [ -f build/userland/hello.flt ] && [ -f build/userland/hello.elf ]; } && ok "make userland exits 0 and leaves build/userland/hello.flt and hello.elf" || bad "make userland exits 0 and leaves build/userland/hello.flt and hello.elf (exit $rc)"
+want_flt="$(wc -c < build/userland/hello.flt 2>/dev/null | tr -d ' ')"
+{ [ -n "$want_flt" ] && grep -qx "hello.flt: $want_flt" "$T/userland"; } && ok "make userland prints hello.flt: <its size in bytes>" || bad "make userland prints 'hello.flt: $want_flt' (got: $(grep 'hello.flt' "$T/userland" | tr '
+' ' '))"
 
 # make with no overrides compiles our tree, then packs our kernel and tree: no reference fetch, no kernel build.
 rm -f "$T/docker.log"

@@ -12,7 +12,7 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -265,15 +265,22 @@ const KDIR = process.env.KDIR || '/k';
 if (process.env.FLATBOOT !== '1') {
   test('AC11: hello.flt boots as /init on a real flat loader', { skip: 'opt-in: set FLATBOOT=1 (needs the smoke kernel from tools/flat-test/smoke.sh)' }, () => {});
 } else {
-  gated('AC11: hello.flt boots as /init on a real flat loader: prints hello, exit code 0, no reloc error', { ...needBuild, 'qemu-system-riscv32': QEMUSYS }, () => {
+  gated('AC11: hello.flt boots as /init on a real flat loader: prints hello, exit code 0, no reloc error', { ...needBuild, 'qemu-system-riscv32': QEMUSYS }, async () => {
     assert.ok(existsSync(join(KDIR, 'Image')), `${KDIR}/Image is missing: run tools/flat-test/smoke.sh to build the smoke kernel`);
     const { t } = builtTree();
     const d = fresh();
     writeFileSync(join(d, 'rootfs.cpio'), newc(readFileSync(out(t, 'hello.flt'))));
-    const r = spawnSync(QEMUSYS, ['-M', 'virt', '-bios', 'none', '-cpu', 'rv32,mmu=off', '-m', '64M', '-nographic', '-no-reboot',
-      '-kernel', join(KDIR, 'Image'), '-initrd', join(d, 'rootfs.cpio'), '-append', 'console=ttyS0 panic=-1'],
-    { encoding: 'utf8', timeout: 60000 });
-    const text = `${r.stdout}`.replace(/\r/g, '');
+    // The smoke kernel does not power off after the panic, so stop QEMU at the line that ends init's story (its
+    // exit code, or the loader's refusal) instead of waiting for the 60 s limit.
+    const text = await new Promise((done) => {
+      const q = spawn(QEMUSYS, ['-M', 'virt', '-bios', 'none', '-cpu', 'rv32,mmu=off', '-m', '64M', '-nographic', '-no-reboot',
+        '-kernel', join(KDIR, 'Image'), '-initrd', join(d, 'rootfs.cpio'), '-append', 'console=ttyS0 panic=-1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      let acc = '';
+      const end = () => { clearTimeout(timer); q.kill('SIGKILL'); done(acc.replace(/\r/g, '')); };
+      const timer = setTimeout(end, 60000);
+      q.stdout.on('data', (b) => { acc += b; if (/exitcode=0x[0-9a-f]{8}\r?\n|reloc outside program/.test(acc)) end(); });
+      q.on('close', end);
+    });
     assert.ok(!text.includes('reloc outside program'), `the loader refused hello.flt:\n${text}`);
     assert.ok(text.split('\n').includes('hello'), `no line "hello" in the boot output:\n${text}`);
     assert.ok(text.includes('exitcode=0x00000000'), `init did not exit with code 0:\n${text}`);
