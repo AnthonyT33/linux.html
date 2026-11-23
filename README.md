@@ -24,7 +24,7 @@ Milestone 5 of 8 ("our own kernel") is done and awaiting review.
 What works today:
 
 - **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node. This is the only way to get an interactive shell right now.
-- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator, prints its whole boot log, and stops with `Kernel panic - not syncing: No working init found`, because we have no `init` yet. That is the Milestone 5 finish line.
+- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, runs `/init` (for now `hello`, which prints `hello` and exits), and then stops with `Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000`, because process 1 must never exit. Our own `init` and shell come next.
 - The packed page is about 984 KB with our kernel, which fits the cap with about 64 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
 
 ## How to use it

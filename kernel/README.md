@@ -23,13 +23,26 @@ One run of `build.sh`:
 3. extracts the tarball and applies the patches, only if the stamp (below) has changed;
 4. runs `make tinyconfig`, merges `config.fragment` with `merge_config.sh -m`, runs `make olddefconfig`, and checks the fragment held;
 5. builds `Image` out of tree with the Buildroot cross-compiler (`ARCH=riscv`, `CROSS_COMPILE=riscv32-buildroot-linux-uclibc-`);
-6. copies the outputs and prints the build-time line.
+6. copies the outputs, prints the initramfs listing, then the build-time line.
 
 Outputs, in the git-ignored `build/kernel/`:
 
 - `Image`: the kernel;
 - `config`: the final `.config`;
+- `initramfs.cpio`: the root filesystem archive packed into `Image` (below);
 - `build-time.txt`: the last line `build.sh` prints, `kernel build: <S>s (<M> min) on <N> cores, Image <B> B, <date>`.
+
+## Initramfs
+
+The initramfs is the root filesystem the kernel unpacks into RAM before it runs `/init` as process 1. It is built into `Image`:
+
+- The list is `userland/initramfs.list`, in `gen_init_cpio`'s format: `/dev`, `/dev/console`, `/init` (`build/userland/hello.flt`), and the empty `/bin`, `/proc` and `/tmp`. It lives with the userland because it changes when a program is added.
+- `CONFIG_INITRAMFS_SOURCE` names it by its container path, `/work/userland/initramfs.list`, and the list names `/work/build/userland/hello.flt`. kbuild runs `gen_initramfs.sh` in its objtree in the volume, so a relative path would not find the repo; every container run mounts the repo at `/work`.
+- `CONFIG_INITRAMFS_COMPRESSION_NONE`: the archive is stored raw, because the page compresses everything once. With `RD_GZIP` on, the choice would otherwise be GZIP.
+- `/dev/console` is a static node (c 5 1) in the archive, because there is no devtmpfs: without it the kernel cannot open a console for `/init`, and `/init` has no output.
+- `build.sh` exports `KBUILD_BUILD_TIMESTAMP=@0` and `KBUILD_BUILD_VERSION=1`, whatever the caller sets. kbuild hands the time to `gen_init_cpio`, so every entry has mtime 0 and two builds give the same archive bytes. The fixed build number stops a relink (after a new `hello.flt`) from changing the banner's `#N`. The banner then ends `#1 @0`.
+- `make kernel` runs `make userland` first. Running `build.sh` directly without `build/userland/hello.flt` fails in `gen_init_cpio`, with no `Image`.
+- After `make Image`, `build.sh` copies kbuild's `usr/initramfs_data.cpio` to `build/kernel/initramfs.cpio` and prints its `cpio -tv` listing, one line per entry, before the build-time line.
 
 ## Where it builds: the `lhtml-kernel` volume
 
