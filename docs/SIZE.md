@@ -107,3 +107,19 @@ Pipes and redirection packed (#56, 2026-11-23): linux.html 986,318 B (+322 vs #5
 | total | - | - | 986319 | 1048576 | 62257 |
 
 The user-programs row exists only when `initramfs.cpio` sits beside the Image and its bytes occur inside it; otherwise the row is `-` and the kernel row covers the whole Image (reference kernel, test kernels). The kernel is 197,283 B over its budget (778,240 B). The cap is met because the 164 KiB reserve (167,936 B) and about 91,604 B of unused budget for the emulator, inspector, page and programs absorb it (167,936 + 91,604 - 197,283 = 62,257, the cap margin). The total is 1 B above the #56 figure (986,318) because the Image was rebuilt; `pack.js` gives identical bytes from the same Image. Cutting the kernel is the rest of Milestone 7.
+
+## After the kernel option cuts (#61, 2026-11-23)
+
+`make size` on the final fragment (seven cuts, change log above; details in `docs/notes/m7.md`, "#61"). Image raw 1,157,440 B.
+
+| Component | Raw | Compressed alone | In file | Budget | Margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| kernel | 1151296 | 548716 | 731622 | 778240 | 46618 |
+| user programs | 6144 | 2210 | 3404 | 61440 | 58036 |
+| dtb | 1088 | 467 | 604 | 2048 | 1444 |
+| emulator | 4134 | 2152 | 4134 | 12288 | 8154 |
+| inspector | 1317 | 871 | 1317 | 16384 | 15067 |
+| page and unpacker | 2405 | - | 2405 | 10240 | 7835 |
+| total | - | - | 743486 | 1048576 | 305090 |
+
+`linux.html` 743,486 B (242,830 B less than the #59 baseline build of 986,316 B), 305,090 B under the cap and 256,514 B under 1,000,000. The kernel is now 46,618 B under its budget instead of 197,281 B over. The programs' and the DTB's in-file figures rose (2,440 to 3,404 and 499 to 604) although their bytes did not change: each is charged what the stream loses without it, and that depends on the rest of the stream, which changed (not investigated further).
