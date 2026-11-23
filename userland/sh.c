@@ -23,7 +23,7 @@
 #include "sys.h"
 #include "tok.h"
 
-static char line[LINE], *av[LINE / 2 + 1], path[LINE + 5], cwd[256], num[16];
+static char line[LINE], *av[LINE / 2 + 1], *rv[2 * LINE - 1], path[LINE + 5], cwd[256], num[16];
 static int si[32]; /* the 128-byte siginfo; si[5] is the child's exit status */
 
 static void nf(const char *s)
@@ -53,8 +53,9 @@ int main(int argc, char **argv, char **envp)
         }
         line[n] = 0;
         char *p = line;
+        int sep;
         do {
-            p = tok(p, av);
+            sep = tok(&p, av, rv);
             char *c = av[0], *a = av[1];
             if (!c)
                 continue;
@@ -104,6 +105,6 @@ int main(int argc, char **argv, char **envp)
                     put(2, d);
                 }
             }
-        } while (p);
+        } while (sep);
     }
 }
