@@ -102,7 +102,7 @@ By design:
 
 Today:
 
-- The kernel is still above the size plan: our Image is 1,157,440 B raw and about 549 KB gzipped (after the Milestone 7 option cuts), against a design target of about 570 KiB for the whole kernel stream; the packed page is 743 KB, 305 KB under the 1 MiB cap.
+- The kernel is now within its size plan: our Image is 1,157,440 B raw and 548,714 B gzipped (about 536 KiB), against a design target of about 570 KiB gzipped. The packed page is 743 KB, 305 KB under the 1 MiB cap. Going further (the 512 KiB stretch) needs kernel patches and a better compressor.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
 - Browser coverage: tested in Node and a simulated page; real-browser runs from disk (Chrome, Firefox, Safari) are still to be done.
