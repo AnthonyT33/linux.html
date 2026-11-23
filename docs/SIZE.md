@@ -83,6 +83,7 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | 2026-11-23 | #64 (spec 0055): the payload is raw xz (RISC-V filter, LZMA2 lc0 lp2 pb2) decoded by our own 1,948 B `web/lzma.js`, in place of gzip and `DecompressionStream`. linux.html 743,460 -> 539,460 (xz 397,307 B; base64 529,743 B) | 204,000 |
 | 2026-11-23 | #65 (spec 0056): payload as bytes in a windows-1252 page (`<meta charset=l1>`), not base64. Escapes cost 3,145 B (0.79%); the decoder is 192 B. linux.html 539,460 -> 410,297. **Under 524,288 (512 KiB) by 113,991 B**; `make size CAP=524288` passes | 129,163 |
 | 2026-11-23 | #81 (spec 0057), version 2: `PRINTK` off, `LOG_BUF_SHIFT` with it (no boot log, message strings, log ring or `syslog`). Fixed container hostname; the banner is gone, so no build-host noise. linux.html 410,042 -> 375,899; Image raw 1,157,440 -> 1,045,920 (-111,520) | 34,143 |
+| 2026-11-23 | #81 (spec 0057): `/bin/dmesg` removed (nothing left for it to read). Archive 6,144 -> 5,632 B; the Image stays 1,045,920 B raw (alignment padding takes the freed bytes). linux.html 375,899 -> 375,792 | 107 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 

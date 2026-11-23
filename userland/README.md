@@ -5,7 +5,7 @@ Our own programs for the guest, with no C library. Milestone 6 builds them up: t
 ## sys.h
 
 `sys.h` is the whole system-call layer, header only. A system call on RISC-V Linux puts the call number in `a7` and the arguments in `a0` to `a5`, then runs `ecall`, which traps into the kernel; the result comes back in `a0`, with a negative errno for a failure (there is no `errno` variable). It holds:
-- one `static inline` wrapper per call our `init`, shell and tools need (`read`, `write`, `openat`, `close`, `execve`, `vfork`, `waitid`, `exit`, `kill`, `pipe2`, `dup3`, `mount`, `getdents64`, `mkdirat`, `unlinkat`, `chdir`, `getcwd`, `syslog`), with `waitid`'s `P_ALL` and `WEXITED`, so an unused one costs nothing;
+- one `static inline` wrapper per call our `init`, shell and tools need (`read`, `write`, `openat`, `close`, `execve`, `vfork`, `waitid`, `exit`, `kill`, `pipe2`, `dup3`, `mount`, `getdents64`, `mkdirat`, `unlinkat`, `chdir`, `getcwd`, `syslog`), with `waitid`'s `P_ALL` and `WEXITED`, so an unused one costs nothing. No shipped program uses `syslog` since `dmesg` went (below); it stays because the qemu-user tests use it;
 - the open and pipe flags `O_WRONLY`, `O_CREAT`, `O_TRUNC`, `O_APPEND` and `O_CLOEXEC`, from the kernel's `include/uapi/asm-generic/fcntl.h` (RISC-V has no override; `O_RDONLY` is 0 and has no name);
 - the string helpers `slen`, `scmp` and `put`, and `fail`, the tools' error report (below);
 - `_start`, which hands `argc`, `argv` and `envp` to `main` and passes `main`'s result to `exit`.
@@ -24,7 +24,7 @@ To add a program, drop `name.c` here; it must include `sys.h`. To put it in the 
 
 ## initramfs.list
 
-`initramfs.list` is the guest's root filesystem, in `gen_init_cpio`'s format, which `make kernel` packs into `Image` (see `kernel/README.md`, "Initramfs"): `/dev`, the `/dev/console` node, `/init` (`init.flt`), `/bin`, `/bin/sh` (`sh.flt`), the tools `/bin/cat`, `/bin/dmesg`, `/bin/ls`, `/bin/mkdir` and `/bin/rm` (alphabetical, after the shell), and the empty `/proc` and `/tmp`. `hello.flt` is still built but not packed. A `file` line names its source by its container path, `/work/build/userland/<name>.flt`. Directories come before what is in them, because the kernel's unpacker creates no parents.
+`initramfs.list` is the guest's root filesystem, in `gen_init_cpio`'s format, which `make kernel` packs into `Image` (see `kernel/README.md`, "Initramfs"): `/dev`, the `/dev/console` node, `/init` (`init.flt`), `/bin`, `/bin/sh` (`sh.flt`), the tools `/bin/cat`, `/bin/ls`, `/bin/mkdir` and `/bin/rm` (alphabetical, after the shell), and the empty `/proc` and `/tmp`. `hello.flt` is still built but not packed. A `file` line names its source by its container path, `/work/build/userland/<name>.flt`. Directories come before what is in them, because the kernel's unpacker creates no parents.
 
 ## init
 
@@ -50,15 +50,15 @@ The shell does no echo and no line editing: the kernel's tty does both (`n_tty` 
 
 ## Tools
 
-`cat.c`, `dmesg.c`, `ls.c`, `mkdir.c` and `rm.c` are `/bin/cat`, `/bin/dmesg`, `/bin/ls`, `/bin/mkdir` and `/bin/rm`, one small program each on `sys.h`. They take no options.
+`cat.c`, `ls.c`, `mkdir.c` and `rm.c` are `/bin/cat`, `/bin/ls`, `/bin/mkdir` and `/bin/rm`, one small program each on `sys.h`. They take no options.
 - `cat [file...]` copies each file to fd 1 in order, or fd 0 when there is no operand. File bytes go through counted writes (`write(1, buf, n)` with a 4 KiB buffer), never a NUL scan, so binary files copy whole. There is no `-` operand. A directory fails, because its `read` gives `-EISDIR`; bytes already written before a read error stay written, and write errors are ignored.
 - `ls [dir...]` prints one name per line for each directory in turn, in the kernel's order (unsorted), with no `dir:` headers. Names that start with `.` are skipped (`.`, `..` and dotfiles, as `ls` without `-a`). No operand lists `.`. A file operand fails, because `getdents64` gives `-ENOTDIR`. `getdents64` fills a buffer with packed records, as many whole ones as fit: the record's length is a u16 at byte 16 and the NUL-terminated name starts at byte 19, so ls walks the records by that length and calls again until it returns 0.
 - `mkdir dir...` makes each directory with mode 0777, and the kernel takes the umask off (no `-p`). `rm file...` unlinks files only: `unlinkat` with flags 0 fails on a directory with `-EISDIR` and leaves it (no `-r`). With no operand, both do nothing and exit 0, with no usage text.
-- `dmesg` reads the kernel's whole log ring with `syslog(3, buf, 1 << 17)`, action 3 being `SYSLOG_ACTION_READ_ALL`, and writes exactly the count it returned. It is raw, as `dmesg -r` prints it: every line starts with its `<N>` priority prefix. READ_ALL neither consumes the log (READ, 2, would) nor clears it (READ_CLEAR, 4), so dmesg can run again. The buffer is 128 KiB, the ring's size at `CONFIG_LOG_BUF_SHIFT=17`. Our kernel config now sets 12, a 4 KiB ring (#61), so the buffer is far larger than anything the ring can return: harmless, it costs only bss, and shrinking it is a separate decision (the tool tests pin at least 128 KiB). Should the text ever be longer than the buffer, the kernel returns the newest records that fit. Operands are ignored.
+- There is no `dmesg` since version 2 (#81): the kernel is built with `PRINTK=n`, so it keeps no log for `syslog(2)` to read, and typing `dmesg` gives the shell's `dmesg: not found`. Version 1 (tag `v1-410k`) shipped `dmesg.c`, which read the log ring with `syslog(3, buf, 1 << 17)` (`SYSLOG_ACTION_READ_ALL`) and printed it raw, as `dmesg -r` does.
 
-Errors: a failed operand prints `<operand>: failed` on fd 2 (`dmesg: failed` for dmesg), with no errno text, and the tool goes on with the next operand. The status is 1 if any operand failed, else 0. The text comes from one helper, `fail` in `sys.h`, which every tool uses.
+Errors: a failed operand prints `<operand>: failed` on fd 2, with no errno text, and the tool goes on with the next operand. The status is 1 if any operand failed, else 0. The text comes from one helper, `fail` in `sys.h`, which every tool uses.
 
-The buffers are static, so they cost bss (RAM while the program runs), not file bytes: 4 KiB for cat and ls (ls's is 8-aligned for the records' u64 fields), and 128 KiB for dmesg. No tool calls `close`: exit closes every fd, and the shell passes at most 511 operands, well under the 1,024-fd limit. No operand is ever copied into a buffer: each goes to the kernel as a path pointer, so a long one gets `-ENAMETOOLONG` from the kernel. Read first: `man 2 getdents64`, `man 2 unlinkat`, `man 2 mkdirat`, `man 2 syslog`, and in the kernel `fs/readdir.c` (`filldir64`), `fs/libfs.c` (`dcache_readdir`) and `kernel/printk/printk.c` (`syslog_print_all`).
+The buffers are static, so they cost bss (RAM while the program runs), not file bytes: 4 KiB for cat and ls (ls's is 8-aligned for the records' u64 fields). No tool calls `close`: exit closes every fd, and the shell passes at most 511 operands, well under the 1,024-fd limit. No operand is ever copied into a buffer: each goes to the kernel as a path pointer, so a long one gets `-ENAMETOOLONG` from the kernel. Read first: `man 2 getdents64`, `man 2 unlinkat`, `man 2 mkdirat`, and in the kernel `fs/readdir.c` (`filldir64`) and `fs/libfs.c` (`dcache_readdir`).
 
 ## tok.h
 
