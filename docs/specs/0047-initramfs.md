@@ -30,7 +30,7 @@ Each item is a decision with a default already applied. The owner may object to 
 3. **Fixed time through `KBUILD_BUILD_TIMESTAMP=@0`, exported unconditionally by `build.sh` [decision].**
    - kbuild passes it to `gen_initramfs.sh -d`, which becomes `gen_init_cpio -t 0`. Kbuild ignores `SOURCE_DATE_EPOCH`.
    - This follows 0046 OQ4, where flatcc.sh sets `SOURCE_DATE_EPOCH=0` unconditionally. A caller's environment cannot change it.
-   - Side effect: the banner's build date reads `Thu Jan  1 00:00:00 UTC 1970`, which makes `Image` more reproducible too. No marker checks the date.
+   - Side effect: kbuild puts `KBUILD_BUILD_TIMESTAMP` into the banner verbatim, so it ends `#1 @0` (about 26 B shorter; raw Image size is unchanged), and `KBUILD_BUILD_VERSION=1` is also exported so a relink does not bump the build counter (spec gap found in #52). No marker checks the date.
    - It is still unconfirmed for 6.18 that `-t` also sets regular-file mtimes (gate G0a). If it does not, stop and re-dispatch the architect. Do not touch `build/userland/hello.flt`'s mtime, because that breaks make's incremental rules.
 4. **Entry order follows the issue [decision]:** `dev`, `dev/console`, `init`, `bin`, `proc`, `tmp`. `dev` must come before `dev/console`, because the unpacker does not create parent directories. Modes:
    - `/dev`, `/bin` and `/proc`: 0755;

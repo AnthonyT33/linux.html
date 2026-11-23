@@ -100,3 +100,6 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 
 ## Kernel cut candidates found in #46 (for Milestone 7)
 Baseline Image 1,913,772 B raw, 731,786 B gzip. Default-y extras pulled in by TTY/EXPERT-hidden options: VT (selects INPUT, serio, PS/2 keyboard and mouse, HID), all seven `RD_*` initramfs decompressors with `DECOMPRESS_*`, `XZ_DEC` and its BCJ filters (only one is needed), `LOG_BUF_SHIFT=17`, legacy PTYs, `SERIAL_8250_16550A_VARIANTS`, `PRINTK` strings. Turning on `EXPERT` makes most of these settable.
+
+## Found in #52 (for Milestone 7)
+- All seven RD_* decompressors (and XZ_DEC) are unneeded now that the initramfs is uncompressed. Measured, not committed: raw Image 1,913,772 -> 1,799,084 (-114,688 B), gzip 731,859 -> 675,070 (-56,789 B).

@@ -74,3 +74,5 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 | | (none yet) | |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
+
+Initramfs packed (#52, 2026-11-23): linux.html 984,247 B (+131 B; Image raw unchanged at 1,913,772 B, gzip +73 B), 64,329 B under the cap. Archive 1,536 B (hello.flt 304 B).
