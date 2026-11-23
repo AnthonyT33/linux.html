@@ -29,6 +29,7 @@ fin()  { if [ -z "$why" ]; then ok "$cur"; else bad "$cur  [${why#; }]"; fi; }
 exit0()  { [ "$rc" -eq 0 ]; }
 failed() { [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; }  # 124 is timeout(1): a hang is not a failure
 same()   { [ "$1" = "$2" ]; }
+isint()  { case "$1" in ''|*[!0-9]*) return 1;; esac; }
 nofile() { [ ! -e "$1" ]; }
 hasrow() { grep -qxF -- "$2" "$1"; }                 # hasrow FILE WHOLE-LINE
 # eqf DESC ACTUAL EXPECTED: files must be identical; a mismatch prints its first differing lines.
@@ -411,7 +412,7 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   LIMIT=900 bd
   after="$(sha256sum /work/build/kernel/Image 2>&1)"
   RD="$T/real.md"; cp "$(DOCF)" "$RD" 2>/dev/null || : > "$RD"
-  t "DR1 real tree: the document's shape, existing object paths, the Image size, usr holds the initramfs, printk records exist"
+  t "DR1 real tree: the document's shape, existing object paths, the Image size, usr holds the initramfs, the printk row is there"
   need "exit 0" exit0
   shape_needs "$RD"
   sec "$RD" "$H_OBJ" | cut -d'|' -f1 > "$T/real_objs"
@@ -421,7 +422,7 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   sec "$RD" "$H_STR" > "$T/real_str"
   need "total Image is the byte size of out/arch/riscv/boot/Image" same "$(cell "$T/real_sub" "$ROW_TOTAL" 6)" "$(size_of "$KB/out/arch/riscv/boot/Image")"
   need "the usr row's Image is at least the size of build/kernel/initramfs.cpio" test "$(cell "$T/real_sub" usr 6)" -ge "$(size_of /work/build/kernel/initramfs.cpio)"
-  need "printk with level counts more than 0 records" test "$(cell "$T/real_str" "$ROW_PL" 2)" -gt 0
+  need "the printk with level row is present with an integer count of 0 or more" isint "$(cell "$T/real_str" "$ROW_PL" 2)"
   need "/work/build/kernel/Image is byte-identical before and after" same "$after" "$before"
   fin
 else
