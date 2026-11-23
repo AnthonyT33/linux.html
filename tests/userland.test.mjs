@@ -327,6 +327,21 @@ gated('AC8: a second make rebuilds nothing but still prints the size line; a new
   assert.ok(mt('hello.elf') > before.elf, 'hello.elf was not rebuilt after sys.h changed');
 });
 
+gated('a newer userland/tok.h rebuilds sh.flt and sh.elf and no other program', needBuild, () => {
+  const t = tree();
+  const header = join(t, 'userland', 'tok.h');
+  assert.ok(existsSync(header), 'userland/tok.h is missing');
+  builds(t);
+  const mt = (f) => statSync(out(t, f)).mtimeMs;
+  const before = Object.fromEntries(['sh.flt', 'sh.elf', 'hello.flt', 'hello.elf', 'init.flt', 'init.elf'].map((f) => [f, mt(f)]));
+  const future = new Date(Date.now() + 2000);
+  utimesSync(header, future, future);
+  builds(t);
+  assert.ok(mt('sh.flt') > before['sh.flt'], 'sh.flt was not rebuilt after tok.h changed');
+  assert.ok(mt('sh.elf') > before['sh.elf'], 'sh.elf was not rebuilt after tok.h changed');
+  for (const f of ['hello.flt', 'hello.elf', 'init.flt', 'init.elf']) assert.equal(mt(f), before[f], `${f} was rebuilt after tok.h changed`);
+});
+
 gated('AC9: a program that does not compile fails the build and the error names the file', needBuild, () => {
   const t = tree();
   writeFileSync(join(t, 'userland', 'bad.c'), 'int main(void){ return x; }\n');
