@@ -60,9 +60,9 @@ There is no persistent data, access control, audit trail or multi-row operation.
   - The ordered marker list **L** is:
     1. `Linux version ${V}`
     2. `earlycon: ns16550a0 at MMIO 0x10000000`
-    3. `/65536K available`
-    4. `riscv: base ISA extensions aim`
-    5. `timer running at 1000000 Hz`
+    3. `riscv: base ISA extensions aim`
+    4. `timer running at 1000000 Hz`
+    5. `/65536K available` (printed once, in the console replay, after the ISA and timer lines)
     6. `console [ttyS0] enabled`
     7. `Run /sbin/init as init process`
     8. `Run /etc/init as init process`
