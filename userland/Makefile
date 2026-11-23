@@ -26,5 +26,8 @@ $(OUT)/%.flt: %.c sys.h ../tools/flatcc.sh | $(OUT)
 $(OUT)/%.elf: %.c sys.h ../tools/flatcc.sh | $(OUT)
 	FLATCC_ELF=1 sh ../tools/flatcc.sh $(CFLAGS) -o $@ $<
 
+# Only sh includes tok.h, so only sh's outputs depend on it.
+$(OUT)/sh.flt $(OUT)/sh.elf: tok.h
+
 $(OUT):
 	mkdir -p $@
