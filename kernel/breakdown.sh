@@ -21,7 +21,8 @@
 #   alignment gaps, linker-made data, objects linked outside vmlinux.a
 #   (init/version-timestamp.o), minus discarded input, so the column adds up to
 #   the Image exactly. With LD_DEAD_CODE_DATA_ELIMINATION the linker discards
-#   every unused section, so the row goes negative and the object figures are
+#   every unused section, and RISC-V linker relaxation shrinks code as it links
+#   (auipc+jalr to jal), so the row goes negative and the object figures are
 #   upper bounds; the Symbols and Strings tables are read after linking.
 # - A subsystem is the object's directory, cut to its first two components.
 # - Symbols are `nm --size-sort` of vmlinux, of the types that take Image bytes.
