@@ -40,10 +40,11 @@ function fixtureF() {
 }
 
 // A is a 2,000-byte copy of the image bytes at 10,000 (within deflate's 32 KiB window of where A goes, so it costs almost
-// nothing inside the Image's stream but about its full size alone) and 500 fresh noise bytes that make A unique.
+// nothing inside the Image's stream but about its full size alone) and 500 fresh noise bytes that make A unique. The noise seed
+// is the one for which rounding the three shares one by one misses the payload length by 1 (see preconditions()).
 const AT = 30000;
 const { image: base, dtb: DTB } = fixtureF();
-const A = Buffer.concat([base.subarray(10000, 12000), Buffer.from(bytes(500, prng(59)))]);
+const A = Buffer.concat([base.subarray(10000, 12000), Buffer.from(bytes(500, prng(1)))]);
 const IMAGE = Buffer.from(base);
 A.copy(IMAGE, AT);
 const CUT = Buffer.concat([IMAGE.subarray(0, AT), IMAGE.subarray(AT + A.length)]);
@@ -84,7 +85,9 @@ function shares(p) {
 }
 
 // What makes the fixture able to tell a wrong attribution from the right one.
-function preconditions({ d, u }) {
+function preconditions({ G, B, d, u, cut }) {
+  const r = (x) => Math.round(x * B / G);
+  assert.notEqual(B - r(d) - r(u), r(cut), 'rounding the kernel share on its own gives the remainder here');
   assert.equal(IMAGE.indexOf(A), AT);
   assert.equal(IMAGE.indexOf(A, AT + 1), -1, 'A occurs a second time');
   assert.equal(IMAGE.length, 100003);
