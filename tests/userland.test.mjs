@@ -119,10 +119,10 @@ function assertWalks(buf, label) {
   assert.ok(w.nonzero >= 1, `${label}: the GOT walk saw no non-zero entry`);
 }
 
-// The programs the tree ships: hello (kept for the sys tests), init and sh (milestone 6), plus whatever a test adds.
+// The programs the tree ships: hello (kept for the sys tests), init, sh and the tools (milestone 6), plus whatever a test adds.
 function programs(t) {
   const names = readdirSync(join(t, 'userland')).filter((f) => f.endsWith('.c')).map((f) => f.slice(0, -2)).sort();
-  for (const p of ['hello', 'init', 'sh']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
+  for (const p of ['hello', 'init', 'sh', 'cat', 'dmesg', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
   return names;
 }
 const sizeOf = (t, p) => `${p}.flt: ${statSync(out(t, `${p}.flt`)).size}`;
@@ -162,9 +162,25 @@ gated('AC2: hello.flt has a valid header (bFLT rev 4, GOT-PIC, stack 0x2000, dat
   t.diagnostic(`hello.flt: ${file.length} bytes`);
 });
 
-gated('AC3: the loader\'s GOT walk accepts the .flt of every program (hello, init, sh): a terminator before data_end, entries inside the program', needBuild, () => {
+gated('AC3: the loader\'s GOT walk accepts the .flt of every program (hello, init, sh and the tools): a terminator before data_end, entries inside the program', needBuild, () => {
   const { t } = builtTree();
   for (const p of programs(t)) assertWalks(readFileSync(out(t, `${p}.flt`)), `${p}.flt`);
+});
+
+// The design gives user programs 60 KiB. What counts is what the guest's archive packs: the .flt files its list names.
+gated('budget (issue #55): the .flt programs userland/initramfs.list packs (init, sh and the five tools at least) add up to at most 61,440 bytes', needBuild, (t) => {
+  const { t: d } = builtTree();
+  const names = [...readFileSync(join(ROOT, 'userland', 'initramfs.list'), 'utf8').matchAll(/^file\s+\S+\s+\/work\/build\/userland\/([^\s/]+)\.flt\s/gm)].map((m) => m[1]);
+  for (const p of ['init', 'sh', 'cat', 'dmesg', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/initramfs.list packs no ${p}.flt`);
+  let total = 0;
+  for (const p of names) {
+    assert.ok(existsSync(out(d, `${p}.flt`)), `${p}.flt was not built`);
+    const size = statSync(out(d, `${p}.flt`)).size;
+    t.diagnostic(`${p}.flt: ${size}`);
+    total += size;
+  }
+  t.diagnostic(`total: ${total} of 61440`);
+  assert.ok(total <= 61440, `the packed programs are ${total} bytes, over the 61,440 budget`);
 });
 
 // Each fixture has its own _start doing a raw write ecall, so neither depends on sys.h.
