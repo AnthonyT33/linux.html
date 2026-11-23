@@ -42,7 +42,7 @@ endif
 OUTPUTS := build linux.html
 
 # Not files: without this, a file named `test` or `clean` (or the kernel/ directory) would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image riscv-tests node-boot kernel dtb
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
 all: ref-image ## Pack KERNEL and DTB into linux.html (tools/pack.js) and print its size report
@@ -81,9 +81,16 @@ kernel: ## Fetch, patch, configure and build the pinned kernel into build/kernel
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
 
-# On the host this is three container runs: the riscv-tests build and the
-# reference inputs first (the boot test needs them), then node --test.
-test: riscv-tests ref-image ## Run the tests (node --test)
+# -a 64: machine() places the blob at 64 MiB - 192 - length, and a kernel given a
+# misaligned tree boots silently. dtc pads it and keeps totalsize equal to the
+# file length. mkdir runs in the same container run, so build/ has the same
+# owner as every other build output.
+dtb: ## Compile dts/machine.dts into build/dts/machine.dtb (dtc, padded to 64 B)
+	@$(RUN) sh -c 'mkdir -p build/dts && dtc -a 64 -I dts -O dtb -o build/dts/machine.dtb dts/machine.dts'
+
+# On the host this is four container runs: the riscv-tests build, the reference
+# inputs and our tree first (the tests need them), then node --test.
+test: riscv-tests ref-image dtb ## Run the tests (node --test)
 	@$(RUN) node --test
 
 # The report's `total` is the size of linux.html, so checking the file is the
