@@ -8,7 +8,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 ## Status
 
-Milestone 5 of 8 ("our own kernel") is in progress.
+Milestone 5 of 8 ("our own kernel") is done and awaiting review.
 
 | Milestone | State |
 |---|---|
@@ -16,7 +16,7 @@ Milestone 5 of 8 ("our own kernel") is in progress.
 | 2. CPU: RV32IMA instructions, CSRs, traps, CLINT timer, UART, power-off | done |
 | 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
 | 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
-| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | in progress |
+| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done (awaiting review) |
 | 6. Our own `init` and shell | not started |
 | 7. Size work to fit and shrink | not started |
 | 8. Publish | not started |
@@ -24,7 +24,7 @@ Milestone 5 of 8 ("our own kernel") is in progress.
 What works today:
 
 - **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node. This is the only way to get an interactive shell right now.
-- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator, prints its whole boot log, and stops with `Kernel panic - not syncing: No working init found`, because we have no `init` yet. That is the Milestone 5 finish line; the last piece (#48) is being finished.
+- **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator, prints its whole boot log, and stops with `Kernel panic - not syncing: No working init found`, because we have no `init` yet. That is the Milestone 5 finish line.
 - The packed page is about 984 KB with our kernel, which fits the cap with about 64 KB to spare. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
 
 ## How to use it
@@ -54,7 +54,7 @@ make image        # build the toolchain image once (about 30 minutes)
 make ref-image    # fetch and verify the reference kernel image and device tree
 make kernel       # fetch, patch, configure and build our kernel (build/kernel/Image)
 make dtb          # compile dts/machine.dts into build/dts/machine.dtb
-make              # pack the page: build/linux.html, with a per-component size report
+make              # pack the page: linux.html, with a per-component size report
 make size         # same, and fail if the file is above 1,048,576 bytes
 make test         # run the test suite in the container (node --test)
 make help         # list every target

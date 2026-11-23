@@ -198,7 +198,7 @@ WHEN F8 is pressed again THEN the page text equals the text before the first F8 
 - **D2.** `docs/SIZE.md` gets "Stage 1, our kernel (#48)": image, dtb, gzip, base64, code, html, total, cap margin, 1e6 margin (G3), and the fallback's −20 B gzip.
 - **D3.** Every row of the Other files table is done; the m4 "Prepare" step names the reference inputs.
 - **D4.** `dts.test.mjs` has no 6.18 boot, and `tests/README.md` no longer says it does.
-- **D5.** `emulator/` has no diff.
+- **D5.** No code diff under `emulator/` (its README may change).
 
 ## Out of Scope
 - Any userland, initramfs content or `init=` bootargs (Milestone 6).
