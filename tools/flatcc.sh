@@ -55,3 +55,24 @@ export SOURCE_DATE_EPOCH=0
   echo "flatcc.sh: $out is not a GOT-PIC flat binary" >&2
   exit 1
 }
+
+# The GOT guard: replay the kernel's GOT walk (fs/binfmt_flat.c) so a binary it
+# would refuse fails here, not at boot. With Has-PIC-GOT the loader treats the
+# start of the data segment as the GOT: skip_got_header skips 16 bytes if the
+# first two words are -1, 8 if only the first is, then calc_reloc relocates
+# each non-zero word up to a -1 terminator and refuses one past the program's
+# end. A program with an empty GOT has no terminator there, so its string
+# bytes get "relocated" ("reloc outside program"; see userland/README.md).
+# Header words are big-endian: data_start at byte 12, data_end 16, bss_end 20.
+set -- $(od -An -v -tu4 --endian=big -j12 -N12 "$out")
+od -An -v -tu4 --endian=little -j"$1" -N$(($2 - $1)) "$out" | awk -v end="$3" '
+  { for (i = 1; i <= NF; i++) w[n++] = $i }
+  END {
+    t = 4294967295
+    if (w[0] == t) p = w[1] == t ? 4 : 2
+    for (; p < n; p++) { if (w[p] == t) exit 0; if (w[p] > end) exit 1 }
+    exit 1
+  }' || {
+  echo "flatcc.sh: $out: GOT walk fails (no -1 terminator, or an entry outside the program); the kernel would refuse it" >&2
+  exit 1
+}
