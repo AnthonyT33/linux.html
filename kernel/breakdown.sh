@@ -56,8 +56,9 @@ top() { sort -t'|' -k"$1,$1"nr -k1,1; }
 "${P}nm" -g --defined-only vmlinux > "$W/g"
 find . -name lib.a | sort | while read -r a; do "${P}ar" t "${a#./}"; done \
   | xargs -r "${P}nm" -A -g --defined-only \
-  | awk 'NR == FNR { g[$NF]; next } $NF in g { sub(/:.*/, ""); print }' "$W/g" - | sort -u > "$W/libs"
-{ "${P}ar" t vmlinux.a; cat "$W/libs"; } | xargs "${P}size" -B \
+  | awk 'NR == FNR { g[$NF]; next } $NF in g { sub(/:.*/, ""); print }' "$W/g" - > "$W/libs"
+# sort -u: kbuild puts some objects (lib/vsprintf.o) in both vmlinux.a and lib.a, and one file links once.
+{ "${P}ar" t vmlinux.a; cat "$W/libs"; } | sort -u | xargs "${P}size" -B \
   | awk '$6 != "filename" { print $6 "|" $1 "|" $2 "|" $3 "|" $1 + $2 }' | top 5 > "$W/objs"
 
 {
