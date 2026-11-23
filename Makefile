@@ -77,7 +77,7 @@ ref-image: ## Fetch and verify the reference Image and make build/dts/ref.dtb (n
 	@$(RUN) tools/ref-image.sh
 
 # Not -it, like ref-image. Nothing depends on it: make test never builds a kernel.
-# userland first: the initramfs list packs build/userland/hello.flt as /init.
+# userland first: the initramfs list packs build/userland/init.flt as /init and sh.flt as /bin/sh.
 kernel: userland ## Build userland, then fetch, patch, configure and build the pinned kernel (with its initramfs) into build/kernel/Image
 	@$(RUN_K) kernel/build.sh
 

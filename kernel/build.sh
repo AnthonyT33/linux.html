@@ -17,7 +17,7 @@ export LC_ALL=C
 # initramfs entry with it, so two builds give the same archive bytes.
 export KBUILD_BUILD_TIMESTAMP=@0
 # The banner's "#N" otherwise counts every relink in the volume, so a rebuilt
-# archive (a new hello.flt) would change Image although its bytes did not.
+# archive (a new init.flt) would change Image although its bytes did not.
 export KBUILD_BUILD_VERSION=1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

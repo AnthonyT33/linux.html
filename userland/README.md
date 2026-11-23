@@ -5,7 +5,7 @@ Our own programs for the guest, with no C library. Milestone 6 builds them up: t
 ## sys.h
 
 `sys.h` is the whole system-call layer, header only. A system call on RISC-V Linux puts the call number in `a7` and the arguments in `a0` to `a5`, then runs `ecall`, which traps into the kernel; the result comes back in `a0`, with a negative errno for a failure (there is no `errno` variable). It holds:
-- one `static inline` wrapper per call our `init` and shell need (`read`, `write`, `openat`, `close`, `execve`, `vfork`, `waitid`, `exit`, `pipe2`, `dup3`, `mount`, `getdents64`, `mkdirat`, `unlinkat`, `chdir`, `syslog`), so an unused one costs nothing;
+- one `static inline` wrapper per call our `init` and shell need (`read`, `write`, `openat`, `close`, `execve`, `vfork`, `waitid`, `exit`, `kill`, `pipe2`, `dup3`, `mount`, `getdents64`, `mkdirat`, `unlinkat`, `chdir`, `syslog`), with `waitid`'s `P_ALL` and `WEXITED`, so an unused one costs nothing;
 - the string helpers `slen`, `scmp` and `put`;
 - `_start`, which hands `argc`, `argv` and `envp` to `main` and passes `main`'s result to `exit`.
 
@@ -23,7 +23,17 @@ To add a program, drop `name.c` here; it must include `sys.h`. To put it in the 
 
 ## initramfs.list
 
-`initramfs.list` is the guest's root filesystem, in `gen_init_cpio`'s format, which `make kernel` packs into `Image` (see `kernel/README.md`, "Initramfs"): `/dev`, the `/dev/console` node, `/init` (`hello.flt` for now), and the empty `/bin`, `/proc` and `/tmp`. A `file` line names its source by its container path, `/work/build/userland/<name>.flt`. Directories come before what is in them, because the kernel's unpacker creates no parents.
+`initramfs.list` is the guest's root filesystem, in `gen_init_cpio`'s format, which `make kernel` packs into `Image` (see `kernel/README.md`, "Initramfs"): `/dev`, the `/dev/console` node, `/init` (`init.flt`), `/bin`, `/bin/sh` (`sh.flt`), and the empty `/proc` and `/tmp`. `hello.flt` is still built but not packed. A `file` line names its source by its container path, `/work/build/userland/<name>.flt`. Directories come before what is in them, because the kernel's unpacker creates no parents.
+
+## init
+
+`init.c` is `/init`, process 1. Forever: it vforks, the child runs `/bin/sh` (argv `{"/bin/sh", NULL}`, init's own envp), and init blocks in `waitid(P_ALL, 0, si, WEXITED)`, reaping every child that exits, until the reaped pid is the shell's (or `waitid` fails); then it starts the shell again. It never returns, because the kernel panics when pid 1 exits. Orphans are reparented to pid 1, so this one loop reaps them too.
+
+It does not open `/dev/console` (the kernel's `console_on_rootfs` already gave it fds 0, 1 and 2), mounts no `/proc` (`CONFIG_PROC_FS` is off) and touches no signal: SIGCHLD set to SIG_IGN would make the kernel reap children itself, and `waitid` would fail with `-ECHILD`. Read first: the kernel's `init/main.c` (`kernel_init`, `run_init_process`), `kernel/exit.c` (`find_new_reaper`, `do_wait`), and `man 2 waitid`.
+
+## sh (stub)
+
+`sh.c` is `/bin/sh` until the real shell (#54) replaces it at the same path. It reads no input: it prints `stub sh` on fd 1, makes an orphan (a child that makes a grandchild, and both exit), waits while `kill(orphan, 0)` is 0 (the pid exists until init reaps it), prints `reaped` on fd 2 and exits 0. So the console shows `stub sh` / `reaped` again and again, which proves init respawns the shell and reaps orphans.
 
 ## hello
 
