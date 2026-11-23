@@ -1,6 +1,6 @@
 # dts/
 
-`machine.dts` is the device tree for our machine. `make dtb` compiles it with `dtc` into `build/dts/machine.dtb`, and `make test` builds it first. `make` still packs the reference tree (`build/dts/ref.dtb`) until #48 switches to ours.
+`machine.dts` is the device tree for our machine. `make dtb` compiles it with `dtc` into `build/dts/machine.dtb`, and `make test` builds it first. Since #48, `make` packs it (with our kernel) by default.
 
 ## How the kernel finds each device
 
@@ -12,7 +12,7 @@ The boot loader (here `machine()`) passes the blob's address in a1. The kernel w
 | `/chosen` | early FDT scan, then the 8250 OF earlycon and the serial core | `bootargs` is the command line. `stdout-path` names the UART, which bare `earlycon` uses for the early console and the serial core makes the preferred console (ttyS0) |
 | `/memory@80000000` | early FDT memory scan | `device_type = "memory"` and `reg`: RAM base and size (`emulator/memory.js`) |
 | `/cpus` | `time_init` | `timebase-frequency`: mtime ticks per second (1 MHz, one tick per step at 1 MIPS) |
-| `/cpus/cpu@0` | arch/riscv cpu enumeration | `reg` = hart id (a0), `compatible = "riscv"`, `riscv,isa` |
+| `/cpus/cpu@0` | arch/riscv cpu enumeration | `reg` = hart id (a0), `compatible = "riscv"`, `riscv,isa` (6.18 reads this older property only with `CONFIG_RISCV_ISA_FALLBACK=y`, see `kernel/README.md`) |
 | `.../interrupt-controller` | `irq-riscv-intc` | `compatible = "riscv,cpu-intc"`: the hart's local interrupts |
 | `/uart@10000000` | `8250_of` and the 8250 OF earlycon | `compatible = "ns16550a"`, `reg`, a non-zero `clock-frequency`. No `interrupts`: polled |
 | `/clint@11000000` | `timer-clint` | `compatible = "riscv,clint0"`, `reg`, `interrupts-extended` = intc software (3) and timer (7) |

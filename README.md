@@ -60,10 +60,11 @@ make test         # run the test suite in the container (node --test)
 make help         # list every target
 ```
 
-`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. Today they default to the reference kernel; once #48 lands they default to our own kernel (`build/kernel/Image`, `build/dts/machine.dtb`). Override them to pack either:
+`make` packs the kernel and device tree named by the `KERNEL` and `DTB` variables. They default to our own kernel and tree (`build/kernel/Image`, `build/dts/machine.dtb`); `make` compiles the tree but never builds the kernel, so run `make kernel` first. To pack the reference kernel (the one with a login and a shell) instead:
 
 ```
-make KERNEL=build/kernel/Image DTB=build/dts/machine.dtb
+make ref-image
+make KERNEL=build/ref/Image DTB=build/dts/ref.dtb
 ```
 
 On a Windows host with Git Bash, run a target inside the container instead, for example:
@@ -98,7 +99,7 @@ By design:
 - **No MMU.** This is a no-MMU kernel (`uClinux` style) with no memory protection: a wild pointer in any program can corrupt the kernel or other programs. There is no `fork`, only `vfork`, and programs are flat binaries built with our own wrapper, not desktop Linux programs.
 - **One CPU, 64 MiB of RAM, no network, no graphics, no persistent disk.** The root filesystem is an in-memory initramfs; nothing you do survives a reload.
 - **Our own small userland** (own `init`, shell and a few tools), not BusyBox or a full distribution.
-- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about 305 million instructions to reach the no-init panic.
+- **Speed.** It is a JavaScript interpreter. The reference kernel boots to the login prompt in about 60 million instructions; a real boot in the browser takes a noticeable moment, and our kernel takes about 240 million instructions to reach the no-init panic (the count moves between kernel builds).
 
 Today:
 
