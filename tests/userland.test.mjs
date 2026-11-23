@@ -93,6 +93,9 @@ function header(buf) {
 // An independent copy of the kernel's rule, never imported from flatcc.sh: skip_got_header (16 bytes when the
 // first two words are -1, 8 when only the first is), then every non-zero word up to the 0xffffffff terminator
 // must be inside the program (calc_reloc), and the terminator must come before data_end.
+// The limit is bss_end - 0x40, not bss_end: load_flat_file does `text_len -= sizeof(struct flat_hdr)` before
+// calc_reloc compares an entry with the program's length, so the 64-byte header is not part of that length.
+const HDR = 0x40;
 function gotWalk(buf) {
   const h = header(buf);
   const word = (p) => buf.readUInt32LE(p);
@@ -105,7 +108,7 @@ function gotWalk(buf) {
     if (w === 0xffffffff) return { ok: true, nonzero };
     if (w !== 0) {
       nonzero++;
-      if (w > h.bssEnd) return { ok: false, why: `reloc 0x${w.toString(16)} is outside the program (bss_end 0x${h.bssEnd.toString(16)})` };
+      if (w > h.bssEnd - HDR) return { ok: false, why: `reloc 0x${w.toString(16)} is outside the program (bss_end 0x${h.bssEnd.toString(16)} less the ${HDR}-byte header)` };
     }
   }
   return { ok: false, why: 'no 0xffffffff terminator before data_end' };
@@ -184,7 +187,85 @@ gated('AC4: flatcc.sh rejects a program with an empty GOT (naming the file and G
   assert.ok(nn.status !== 0 && nn.status !== null, `the fixture with an empty GOT was accepted (exit ${nn.status})`);
   assert.match(nn.stderr, /N\.flt/);
   assert.match(nn.stderr, /GOT/);
+  assert.ok(!existsSync(join(d, 'N.flt')), 'the refused N.flt is still on disk');
 });
+
+gated('a rejected program stays rejected: a second make with it in userland/ fails again and leaves no .flt', needBuild, () => {
+  const t = tree();
+  writeFileSync(join(t, 'userland', 'empty.c'), FIX('', ''));
+  const runs = [make(t), make(t)];
+  runs.forEach((r, i) => assert.ok(r.status !== 0 && r.status !== null, `make run ${i + 1} exited ${r.status} with a program the GOT guard refuses`));
+  assert.ok(!existsSync(out(t, 'empty.flt')), 'empty.flt is on disk after the failed builds');
+});
+
+// The guard on synthetic flat files: FLATCC_CC and FLATCC_FLTHDR point at stubs, so the test controls every
+// byte of the data segment and flatcc.sh's own checks are all that stand between it and "success".
+const GUARD_BSS = 0x1000;
+const LIMIT = GUARD_BSS - HDR;
+const HUGE = 0x10000000;
+const NEG = 0xffffffff;
+
+function synthFlt(words, reloc = []) {
+  const dataStart = 0x50, dataEnd = dataStart + 4 * words.length;
+  const h = Buffer.alloc(HDR);
+  h.write('bFLT', 0, 'latin1');
+  [4, HDR, dataStart, dataEnd, GUARD_BSS, 0x2000, dataEnd, reloc.length, 3, 0].forEach((v, i) => h.writeUInt32BE(v, 4 + 4 * i));
+  const le = (ws) => Buffer.concat(ws.map((w) => { const b = Buffer.alloc(4); b.writeUInt32LE(w >>> 0); return b; }));
+  return Buffer.concat([h, Buffer.alloc(dataStart - HDR), le(words), le(reloc)]);
+}
+
+let stubs;
+function guard(words, reloc) {
+  if (!stubs) {
+    stubs = { cc: join(TMP, 'stubcc.sh'), hdr: join(TMP, 'stubhdr.sh') };
+    writeFileSync(stubs.cc, '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done\ncp "$STUB_FLT" "$o"\n', { mode: 0o755 });
+    writeFileSync(stubs.hdr, '#!/bin/sh\necho "Flags: Load-to-Ram Has-PIC-GOT"\n', { mode: 0o755 });
+  }
+  const d = fresh();
+  writeFileSync(join(d, 'in.flt'), synthFlt(words, reloc));
+  const r = spawnSync('sh', [join(ROOT, 'tools', 'flatcc.sh'), '-o', 'prog.flt', 'x.c'], { cwd: d, encoding: 'utf8',
+    env: { ...process.env, FLATCC_CC: stubs.cc, FLATCC_FLTHDR: stubs.hdr, STUB_FLT: join(d, 'in.flt') } });
+  assert.ifError(r.error);
+  return { ...r, file: join(d, 'prog.flt') };
+}
+
+const hex = (ws) => `[${ws.map((w) => (w === NEG ? '-1' : `0x${w.toString(16)}`)).join(', ')}]`;
+const accepted = [
+  [[NEG, 0, LIMIT, NEG], 'an entry exactly at bss_end - 64 after an 8-byte header'],
+  [[NEG, 0, 0x100, NEG], 'a small entry after an 8-byte header'],
+  [[NEG, 0, NEG], 'a terminator straight after an 8-byte header'],
+  [[NEG, NEG, HUGE, HUGE, 0x100, NEG], 'a 16-byte header whose two skipped words are out of range'],
+  [[0, LIMIT, NEG], 'no header, a zero word then an entry exactly at bss_end - 64'],
+  [[LIMIT, NEG], 'no header, word 0 exactly at bss_end - 64'],
+];
+const refused = [
+  [[NEG, 0, LIMIT + 4, NEG], 'an entry just past bss_end - 64 after an 8-byte header'],
+  [[NEG, 0, GUARD_BSS, NEG], 'an entry equal to bss_end after an 8-byte header'],
+  [[NEG, 0, 0x100, LIMIT + 4, NEG], 'a second entry past bss_end - 64'],
+  [[NEG, 0, HUGE, HUGE, NEG], 'an 8-byte header followed by out-of-range entries (not a 16-byte skip)'],
+  [[HUGE, NEG], 'no header, word 0 far outside the program'],
+  [[LIMIT + 4, NEG], 'no header, word 0 just past bss_end - 64'],
+  [[GUARD_BSS, NEG], 'no header, word 0 equal to bss_end'],
+  [[NEG, 0, 0x100], 'no terminator before data_end (one sits in the reloc table after it)', [NEG]],
+];
+
+for (const [words, what, reloc] of accepted) {
+  gated(`the GOT guard accepts ${hex(words)}: ${what}`, needBuild, () => {
+    const r = guard(words, reloc);
+    assert.equal(r.status, 0, `refused:\n${r.stderr}`);
+    assert.ok(existsSync(r.file), 'the accepted program is not on disk');
+  });
+}
+
+for (const [words, what, reloc] of refused) {
+  gated(`the GOT guard refuses ${hex(words)}: ${what}, and deletes the output`, needBuild, () => {
+    const r = guard(words, reloc);
+    assert.ok(r.status !== 0 && r.status !== null, `accepted (exit ${r.status})`);
+    assert.match(r.stderr, /prog\.flt/);
+    assert.match(r.stderr, /GOT/);
+    assert.ok(!existsSync(r.file), 'the refused program is still on disk');
+  });
+}
 
 gated('AC5: two flatcc.sh builds of hello.c are byte-identical with the build date 0, whatever the caller\'s SOURCE_DATE_EPOCH', needBuild, () => {
   const bytes = [];
