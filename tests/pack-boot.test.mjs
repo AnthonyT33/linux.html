@@ -1,6 +1,7 @@
 // The packed page boots (issue #38): `node tools/pack.js` on the reference Image and DTB, then the script of the output
-// run in node:vm with the real DecompressionStream and no boot spy, so the unpacker, the inlined modules (now sloppy
-// classic-script code, minified with top-level mangling) and the template's glue run together to a root prompt.
+// run in node:vm with no boot spy and no Blob, Response or DecompressionStream (the page unpacks with its own LZMA2 decoder,
+// spec 0055), so the unpacker, the inlined modules (sloppy classic-script code, minified with top-level mangling) and the
+// template's glue run together to a root prompt.
 //
 // The clock is virtual: Date.now() advances 1 ms per call plus every delay the page sleeps, and setTimeout keeps one
 // pending callback and fails on a second, as in loop-boot.test.mjs. Needs terser and build/ref/Image and
