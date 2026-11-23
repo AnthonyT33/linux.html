@@ -9,8 +9,11 @@
 # Method and its error:
 # - Objects are every member of out/vmlinux.a (built-in objects are linked
 #   whole), plus each member of a lib.a under out/ that defines a global name
-#   vmlinux also defines (a lib.a member is linked only when referenced; one
-#   whose names are all defined elsewhere too would be miscounted).
+#   vmlinux also defines. On 6.18 kbuild puts every lib.a into vmlinux.a
+#   (KBUILD_VMLINUX_OBJS), so its members are linked whole and then gc'd like
+#   the rest, and the lib.a pass adds nothing new here. It is kept for trees
+#   that link lib.a as a library, where a member is linked only when
+#   referenced (one whose names are all defined elsewhere too would be missed).
 # - Their sizes are Berkeley `size` before linking: text is code and read-only
 #   data, data is other contents, bss has no contents. Image = text + data,
 #   because bss is not in the Image.
@@ -59,7 +62,7 @@ top() { sort -t'|' -k"$1,$1"nr -k1,1; }
 find . -name lib.a | sort | while read -r a; do "${P}ar" t "${a#./}"; done \
   | xargs -r "${P}nm" -A -g --defined-only \
   | awk 'NR == FNR { g[$NF]; next } $NF in g { sub(/:.*/, ""); print }' "$W/g" - > "$W/libs"
-# sort -u: kbuild puts some objects (lib/vsprintf.o) in both vmlinux.a and lib.a, and one file links once.
+# sort -u: a lib.a member is also a vmlinux.a member (on 6.18, all 43 the filter finds), and one file links once.
 { "${P}ar" t vmlinux.a; cat "$W/libs"; } | sort -u | xargs "${P}size" -B \
   | awk '$6 != "filename" { print $6 "|" $1 "|" $2 "|" $3 "|" $1 + $2 }' | top 5 > "$W/objs"
 
