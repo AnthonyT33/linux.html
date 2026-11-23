@@ -20,6 +20,12 @@ CONFIG_ARCH_RV32I=y
 CONFIG_RISCV_M_MODE=y
 # Our emulator has no C extension: a 16-bit instruction would trap.
 # CONFIG_RISCV_ISA_C is not set
+# Our emulator does misaligned loads and stores like aligned ones and never
+# traps on them (emulator/rv32i.js), so the misaligned-access trap handler
+# and the boot-time speed probe are dead code. Also drops -mstrict-align, so
+# the compiler may emit misaligned accesses: on a machine that traps on them
+# this kernel would fault. linux.html -2,365 B (measured in #61).
+CONFIG_RISCV_EFFICIENT_UNALIGNED_ACCESS=y
 # Link at the RAM base, not 0: no-MMU kernels are relocatable and linked at 0
 # unless this is set.
 CONFIG_PHYS_RAM_BASE_FIXED=y
