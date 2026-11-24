@@ -1,18 +1,19 @@
-// The packer tools/pack.js (issue #38, specs 0055 and 0056): `node tools/pack.js IMAGE DTB OUT` builds ONE raw xz stream X of DTB
-// then image (RISC-V BCJ, then LZMA2: chain C1 of tests/pack-page.mjs), writes it one byte per character into a block comment of
-// a windows-1252 page, and a page whose single classic script holds the minified modules (web/lzma.js among them), the template's
-// glue and the unpacker. Every test spawns the packer on a fixture, runs the script of the output through the browser simulation
-// of tests/pack-page.mjs (`browserScript`, in node:vm) and checks what a browser would see. They need terser and xz 5.6 or later
-// with --riscv on PATH: in the container they fail without them, on a host they are skipped with a hint. K2 and K8 read X back
-// with `payloadOf` and decode it with the real xz binary and compare its size with xz C1. K8 also needs the reference build
-// (`make ref-image`). The shape of the file is text-payload.test.mjs; the full boot is pack-boot.test.mjs.
+// The packer tools/pack.js (issue #38, specs 0055, 0056 and 0058): `node tools/pack.js IMAGE DTB OUT` builds ONE context-mixing
+// stream X of DTB then image (`compress` of tools/cm-encode.js: our RISC-V filter, then the CM model of web/cm.js), writes it
+// one byte per character, after a lead byte 0x01, into a block comment of a windows-1252 page, and a page whose single classic
+// script holds the minified modules (web/cm.js among them), the template's glue and the unpacker. Every test spawns the packer on
+// a fixture, runs the script of the output through the browser simulation of tests/pack-page.mjs (`browserScript`, in node:vm)
+// and checks what a browser would see. They need terser on PATH: in the container they fail without it, on a host they are
+// skipped with a hint. K2 reads X back with `payloadOf` and compares it with `compress` and `uncm` of the real modules. K8 also
+// needs the reference build (`make ref-image`). The shape of the file is text-payload.test.mjs; the full boot is
+// pack-boot.test.mjs.
 
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LABELS, REF_DTB, REF_IMAGE, REPO, fixtureF, needsBuild, needsTerser, pack, payloadOf, reportRows, roundTrip, unxz, xzC1 } from './pack-page.mjs';
+import { LABELS, REF_DTB, REF_IMAGE, REPO, fixtureF, needsBuild, needsTerser, pack, payloadOf, reportRows, roundTrip } from './pack-page.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'pack-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -31,36 +32,48 @@ const packF = () => packedF ??= (() => {
   const out = join(dir, 'linux.html');
   const r = pack(REPO, image, dtb, out);
   assert.equal(r.status, 0, `pack failed (${r.status}): ${r.stderr}`);
-  return { out, stdout: r.stdout, file: readFileSync(out) };
+  return { out, stdout: r.stdout, stderr: r.stderr, file: readFileSync(out) };
 })();
 
-// The payload: the comment of the file, read back with the oracle of pack-page.mjs, is a raw xz stream that real xz decodes
-// (RISC-V BCJ, then LZMA2) to the DTB then the image, and no larger than xz C1 of the same bytes.
-function onePass(file, image, dtb) {
-  const { B, X } = payloadOf(file), p = Buffer.concat([dtb, image]);
-  assert.ok(unxz(X, '--riscv', '--lzma2').equals(p), 'the payload does not decode, with xz --riscv --lzma2, to the DTB then the image');
-  const ref = xzC1(p);
-  assert.ok(X.length <= ref.length, `xz ${X.length} B is above the xz C1 size ${ref.length} B`);
-  return { xz: X, B };
+const cmx = () => import('../tools/cm-encode.js');
+const joined = (dtb, image) => Uint8Array.from(Buffer.concat([dtb, image]));
+let compressedF;
+const compressF = async () => compressedF ??= (await cmx()).compress(joined(F.dtb, F.image));
+
+// The payload: the comment of the file, read back with the oracle of pack-page.mjs, starts with the lead byte 0x01, and the stream
+// after it is exactly what `compress` makes of the DTB then the image, which `uncm` decodes (with the filter) back to them.
+async function onePass(file, image, dtb) {
+  const { B, X } = payloadOf(file), p = joined(dtb, image);
+  assert.equal(B[0], 0x01, 'the lead byte');
+  const { uncm } = await import('../web/cm.js');
+  const got = uncm(Uint8Array.from(X), p.length, 1);
+  assert.ok(Buffer.from(got).equals(Buffer.from(p)), 'the payload does not decode, with uncm and the filter, to the DTB then the image');
+  return { X, B };
 }
 
-needsTerser('K1 the packed script calls boot once with the image and the DTB as Uint8Arrays, and a machine built from them equals one built from the originals', { timeout: 120000 }, async () => {
-  await roundTrip(packF().out, F.image, F.dtb);
+needsTerser('K1 the packed script calls boot once with the image and the DTB as Uint8Arrays, and a machine built from them equals one built from the originals; fixture F takes the filter, so pack says nothing about it', { timeout: 120000 }, async () => {
+  assert.equal((await compressF()).f, 1, 'fixture F no longer passes the filter');
+  const { out, stderr } = packF();
+  assert.ok(!stderr.includes('filter'), `pack wrote about the filter: ${stderr}`);
+  await roundTrip(out, F.image, F.dtb);
 });
 
-needsTerser('K2 the payload comment decodes to one raw xz stream of the DTB then the image, no larger than xz C1', { timeout: 120000 }, () => {
-  onePass(packF().file, F.image, F.dtb);
+needsTerser('K2 the payload comment starts with 0x01, then X is the compress stream of the DTB then the image byte for byte, and uncm decodes it back', { timeout: 120000 }, async () => {
+  const { file } = packF(), { X } = await onePass(file, F.image, F.dtb);
+  const want = (await compressF()).stream;
+  const at = X.findIndex((b, i) => b !== want[i]);
+  assert.ok(X.equals(Buffer.from(want)), `X has ${X.length} bytes, compress gives ${want.length}; first difference at ${at}`);
 });
 
-needsTerser('K3 the report has every row once in order, adds up to the file size, and meets the design budgets', () => {
+needsTerser('K3 the report has every row once in order, adds up to the file size, and meets the design budgets', async () => {
   const { file, stdout } = packF();
   const rows = reportRows(stdout);
   assert.deepStrictEqual(rows.map((r) => r[0]), LABELS, stdout);
   const r = Object.fromEntries(rows);
-  const { xz, B } = onePass(file, F.image, F.dtb);
+  const { X, B } = await onePass(file, F.image, F.dtb);
   assert.equal(r.image, 100003);
   assert.equal(r.dtb, 1536);
-  assert.equal(r.xz, xz.length);
+  assert.equal(r.cm, X.length);
   assert.equal(r.payload, B.length);
   assert.equal(r.total, file.length);
   assert.equal(r.html + r.code + r.payload, r.total);
@@ -78,7 +91,7 @@ needsTerser('K3 the report has every row once in order, adds up to the file size
 function tree(eol) {
   const root = mkdtempSync(join(work, 'tree-'));
   mkdirSync(join(root, 'tools'));
-  for (const f of ['pack.js', 'netcheck.js']) if (existsSync(join(REPO, 'tools', f))) cpSync(join(REPO, 'tools', f), join(root, 'tools', f));
+  for (const f of ['pack.js', 'netcheck.js', 'cm-encode.js']) if (existsSync(join(REPO, 'tools', f))) cpSync(join(REPO, 'tools', f), join(root, 'tools', f));
   cpSync(join(REPO, 'package.json'), join(root, 'package.json'));
   cpSync(join(REPO, 'emulator'), join(root, 'emulator'), { recursive: true });
   cpSync(join(REPO, 'web'), join(root, 'web'), { recursive: true });
@@ -145,7 +158,7 @@ needsTerser('K6 a build that cannot succeed exits non-zero with a message, write
   fails('a missing IMAGE', missing, undefined, { inputFiles: [join(missing, 'no-such-image'), inputs(missing)[1]] });
 });
 
-needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments, equal RAM, one xz stream no larger than xz C1, nothing for netcheck to find, and an escape overhead under 1%', { timeout: 300000 }, async (t) => {
+needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments, equal RAM, one CM stream with an escape overhead under 1%, and nothing for netcheck to find', { timeout: 600000 }, async (t) => {
   const image = new Uint8Array(readFileSync(REF_IMAGE)), dtb = new Uint8Array(readFileSync(REF_DTB));
   const out = join(mkdtempSync(join(work, 'ref-')), 'linux.html');
   const r = pack(REPO, REF_IMAGE, REF_DTB, out);
@@ -154,10 +167,11 @@ needsBuild('K8 the reference Image and DTB round trip: byte-identical arguments,
   const rows = Object.fromEntries(reportRows(r.stdout));
   assert.equal(rows.dtb, 1536);
   assert.equal(rows.image, image.length);
-  const { B, xz } = onePass(readFileSync(out), image, dtb);
-  const overhead = (B.length - xz.length) / xz.length;
-  t.diagnostic(`escape overhead ${B.length - xz.length} B, ${(overhead * 100).toFixed(3)}% of ${xz.length} B`);
-  assert.ok(overhead < 0.01, `the escapes cost ${(overhead * 100).toFixed(3)}% of the xz stream`);
+  const { B, X } = payloadOf(readFileSync(out));
+  const overhead = (B.length - 1 - X.length) / X.length;
+  t.diagnostic(`f ${/filter/.test(r.stderr) ? 0 : 1}, |X| ${X.length}, escape overhead ${B.length - 1 - X.length} B, ${(overhead * 100).toFixed(3)}% of the stream`);
+  assert.equal(rows.cm, X.length);
+  assert.ok(overhead < 0.01, `the escapes cost ${(overhead * 100).toFixed(3)}% of the stream`);
   const { netcheck } = await import('../tools/netcheck.js');
   assert.deepStrictEqual(netcheck(readFileSync(out, 'latin1')), [], 'the reference output has a netcheck finding');
   await roundTrip(out, image, dtb);
