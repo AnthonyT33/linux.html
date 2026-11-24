@@ -5,15 +5,16 @@
 // 1. Inline. The shipped emulator modules (memory, cpu, rv32i, clint, uart,
 //    syscon, machine), then the inspector's emulator/disasm.js, then
 //    web/term.js and web/loop.js, then the template's own script, then the
-//    decoder web/lzma.js and web/unpack.js, become one classic script. Every
+//    decoder web/cm.js and web/unpack.js, become one classic script. Every
 //    module comes after the ones it imports.
 // 2. Check that it compiles as a classic script, then minify it with terser.
-// 3. Payload: X = DTB then IMAGE, compressed once by `xz` with the chain XZ
-//    below (RISC-V BCJ, then LZMA2), written one byte per character with
-//    four escapes (B), into a comment of the arrow function that replaces
-//    PAYLOAD (format and reasons in web/unpack.js). It goes in after
-//    minification and after SPLIT, so the minifier never sees the payload
-//    and no placeholder can be found inside it.
+// 3. Payload: X = `compress` (tools/cm-encode.js) of DTB then IMAGE: our
+//    RISC-V filter, then the context-mixing (CM) model of web/cm.js. B is
+//    the byte 0x01, then X one byte per character with four escapes, in a
+//    comment of the arrow function that replaces PAYLOAD (format and
+//    reasons in web/unpack.js). It goes in after minification and after
+//    SPLIT, LENGTH and FILTER, so the minifier never sees the payload and no
+//    placeholder can be found inside it.
 // 4. OUT = the template, with its script's content replaced by the result,
 //    one character per byte, written as latin1 (the page is windows-1252).
 //    OUT is written once, at the end, so a failed build leaves it unchanged.
@@ -39,7 +40,8 @@
 // handler's k is a parameter, not a global. terser's top-level mangling is
 // safe: nothing outside the script refers to its names (no inline handlers,
 // no second script), and terser never renames or shadows an undeclared
-// global. PAYLOAD and SPLIT are the unpacker's placeholders (web/unpack.js).
+// global. PAYLOAD, SPLIT, LENGTH and FILTER are the unpacker's placeholders
+// (web/unpack.js); no other text in the script may contain those names.
 //
 // Why terser: mangling needs a real parser and Node ships none; it is pinned
 // in the toolchain image (tools/terser). Why ascii_only: outside the payload
@@ -49,41 +51,46 @@
 // web/unpack.js.
 //
 // The report: eleven `label: N` lines, then a Markdown table, one row per
-// component, with raw, compressed-alone (xz with XZ of that part alone) and
+// component, with raw, compressed-alone (`compress` of that part alone) and
 // in-file bytes against design.md's budgets. The budgets are informative and
-// never fail the build; only the cap does (Makefile `size`).
+// never fail the build; only the cap does (Makefile `size`). The payload
+// figures are estimates: see the attribution below.
 // - Archive rule: the user programs are `initramfs.cpio` in IMAGE's
 //   directory, counted only if its bytes occur in IMAGE (the first occurrence;
 //   the kernel links it uncompressed). Otherwise the row is `-` and the
 //   kernel row is the whole Image.
-// - Payload split: with xz(x) the length of xz with XZ, G the `xz` line and B
-//   the `payload` line (the comment's body), the DTB costs d = G - xz(Image),
-//   the programs u = xz(Image) - xz(Image with the archive cut out), and the kernel the
-//   rest. In file, DTB = round(d*B/G), programs = round(u*B/G), and the kernel
-//   takes the remainder of B, so the column adds up to `total`.
+// - Payload split: the one payload encode records how many stream bytes it
+//   has written at the end of the DTB and at the archive's start and end
+//   (the `at` marks), so the shares are the bits really spent on each part,
+//   in context, exact within the coder's lag of 4 B or less. With G the `cm`
+//   line and B the `payload` line, DTB = round(at0*B/G), programs =
+//   round((at2-at1)*B/G), and the kernel takes the remainder of B, so the
+//   column adds up to `total`. Re-encoding without each part, as the xz
+//   report did, would cost two more full CM encodes per build.
+// - Compressed alone is `compress` of the part on its own: the kernel
+//   without the archive (the only extra full encode), the archive, the DTB,
+//   and the emulator's and inspector's minified text.
 // - JavaScript rows: emulator and inspector are their lines (each minified
 //   alone, an approximation of its share of the one script), stored as
 //   plain text, so raw = in file. Page and unpacker is the rest of the file
 //   outside the payload, the emulator and the inspector, so it has no compressed-alone figure.
 //
-// Why xz: LZMA2 after the RISC-V BCJ filter is about 28% smaller than
-// gzip -9 on our kernel (the filter makes JAL and AUIPC targets absolute, so
-// calls to one function become repeated bytes). Browsers ship no LZMA
-// decoder, so the page carries its own, web/lzma.js (about 2 KB), and needs
-// no DecompressionStream. xz writes the same bytes on every host.
-// Why raw (--format=raw), not the .xz container: its stream header, block
-// header, index and check would cost bytes in the file and code in the
-// decoder to skip; a raw stream is only the LZMA2 chunks.
-// Why lc=0,lp=2,pb=2: RISC-V code is 2- and 4-byte aligned, so position bits
-// help and the previous byte does not (on our Image, 397,076 B against
-// 402,568 B for preset 9e alone). The dictionary size does not matter to the
-// decoder: its flat output reaches any distance. What it relies on is that a
-// raw xz stream has its only dictionary reset in the first chunk.
+// Why CM: on our kernel it is about 17% smaller than xz with its RISC-V
+// filter, for about 3 KB of decoder (web/cm.js) and a decode of seconds
+// rather than a fraction of one. Browsers ship no decoder for either, so
+// the page carries its own. The model uses only exactly-defined arithmetic,
+// so every engine decodes the same bytes, and pack runs the very model the
+// page runs (imported, not copied).
+// Why the fallback: the filter cannot represent an input with an unpaired
+// `auipc x2` word. Rather than fail the build, compress codes such an input
+// unfiltered and says so (f = 0, written into FILTER), and pack prints one
+// line about it, because the fallback costs compression.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { Script } from 'node:vm';
+import { compress } from './cm-encode.js';
 import { netcheck } from './netcheck.js';
 
 const [IMAGE, DTB, OUT] = process.argv.slice(2);
@@ -105,8 +112,8 @@ const inline = (name) => read(name + '.js')
 // 24 warns about separate arguments with a shell. Three compress passes save
 // 18 B over one; more save nothing (measured). The script's last statement
 // is the unpacker, so the `;` terser ends it with can go.
-const minify = (code, compress = 'passes=3') => {
-  const r = spawnSync(`terser --toplevel -m -c ${compress} -f ascii_only`, { input: code, encoding: 'utf8', shell: true });
+const minify = (code, options = 'passes=3') => {
+  const r = spawnSync(`terser --toplevel -m -c ${options} -f ascii_only`, { input: code, encoding: 'utf8', shell: true });
   if (r.status !== 0) throw new Error('terser failed: ' + (r.stderr || r.error));
   return r.stdout.trim().replace(/;$/, '');
 };
@@ -116,26 +123,27 @@ offline('web/template.html', template);
 const start = template.indexOf('<script>') + 8, end = template.indexOf('</script>');
 const emulator = ['memory', 'cpu', 'rv32i', 'clint', 'uart', 'syscon', 'machine'].map((n) => inline('emulator/' + n)).join('\n');
 const inspector = inline('emulator/disasm');
-const code = [emulator, inspector, inline('web/term'), inline('web/loop'), template.slice(start, end), inline('web/lzma'), read('web/unpack.js')].join(';\n');
+const code = [emulator, inspector, inline('web/term'), inline('web/loop'), template.slice(start, end), inline('web/cm'), read('web/unpack.js')].join(';\n');
 new Script(code, { filename: 'linux.html script' });
 
-// XZ: the one filter chain, for the payload and for every report figure.
-const XZ = ['--format=raw', '--riscv', '--lzma2=preset=9e,lc=0,lp=2,pb=2'];
-const xz = (input) => {
-  const r = spawnSync('xz', XZ, { input, maxBuffer: 256 << 20 });
-  if (r.status !== 0) throw new Error('xz failed (xz 5.6 or later with --riscv must be on PATH): ' + (r.error || r.stderr));
-  return r.stdout;
-};
 const image = readFileSync(IMAGE), dtb = readFileSync(DTB);
-const stream = xz(Buffer.concat([dtb, image]));
+const cpioPath = join(dirname(IMAGE), 'initramfs.cpio'), cpio = existsSync(cpioPath) && readFileSync(cpioPath);
+const at = cpio ? image.indexOf(cpio) : -1;
+// The one payload encode, with marks at the DTB's end and, if the archive
+// is in the Image, at its start and end (the report's attribution below).
+const marks = [dtb.length, ...at >= 0 ? [dtb.length + at, dtb.length + at + cpio.length] : []];
+const { stream, f, at: [a0, a1, a2] } = compress(Buffer.concat([dtb, image]), marks);
+if (!f) console.error('pack: the RISC-V filter cannot code this input (an unpaired auipc x2), so the payload is unfiltered and larger');
 // The escape, on the stream as a latin1 string (one character per byte). The
 // lookbehind reads the stream's previous byte, as the contract says: replace
 // matches against the original text, not its own output.
-const payload = stream.toString('latin1').replace(/[\r*]|(?<=<)[/!]/g, (c) => '*' + String.fromCharCode(c.charCodeAt() + 64));
+const payload = '\x01' + Buffer.from(stream).toString('latin1').replace(/[\r*]|(?<=<)[/!]/g, (c) => '*' + String.fromCharCode(c.charCodeAt() + 64));
 const reverse = String.fromCharCode(0, ...Array.from({ length: 32 }, (_, i) => 128 + i));
-// SPLIT first: the payload itself may happen to contain the text "SPLIT". A
-// function replacement, because a string one would expand `$&` and the like.
-const script = minify(code).replaceAll('SPLIT', dtb.length).replace('PAYLOAD', () => `_=>/*${payload}*/"${reverse}"`);
+// The numbers first: the payload itself may happen to contain a
+// placeholder's name. A function replacement, because a string one would
+// expand `$&` and the like.
+const script = minify(code).replaceAll('SPLIT', dtb.length).replaceAll('LENGTH', dtb.length + image.length).replaceAll('FILTER', f)
+  .replace('PAYLOAD', () => `_=>/*${payload}*/"${reverse}"`);
 const file = template.slice(0, start) + script + template.slice(end), total = file.length;
 // The 12 KiB budget row. Alone, every top-level name would be unused and
 // dropped, so `machine` is retained. The 16 KiB inspector row is measured the
@@ -144,7 +152,7 @@ const emMin = minify(emulator, 'passes=3,top_retain=machine'), inMin = minify(in
 const report = {
   image: image.length,
   dtb: dtb.length,
-  xz: stream.length,
+  cm: stream.length,
   payload: payload.length,
   code: script.length - payload.length,
   emulator: emMin.length,
@@ -155,26 +163,20 @@ const report = {
   '1e6 margin': 1e6 - total,
 };
 
-// The table. Payload shares are marginal: what the one stream would lose
-// without the part, scaled from xz to payload bytes. The kernel takes the
-// remainder, so the in-file column adds up to the file exactly.
-const len = (x) => xz(x).length, B = payload.length, share = (x) => Math.round(x * B / stream.length);
-const whole = len(image), dtbShare = share(stream.length - whole);
-let kernel = [image.length, whole, B - dtbShare], programs = ['-', '-', '-'];
-const cpioPath = join(dirname(IMAGE), 'initramfs.cpio'), cpio = existsSync(cpioPath) && readFileSync(cpioPath);
-const at = cpio ? image.indexOf(cpio) : -1;
-if (at >= 0) {
-  const cut = len(Buffer.concat([image.subarray(0, at), image.subarray(at + cpio.length)]));
-  programs = [cpio.length, len(cpio), share(whole - cut)];
-  kernel = [image.length - cpio.length, cut, B - dtbShare - programs[2]];
-}
+// The table. Payload shares come from the marks, scaled from stream to
+// payload bytes; the kernel takes the remainder, so the in-file column adds
+// up to the file exactly.
+const len = (x) => compress(x).stream.length, B = payload.length, share = (x) => Math.round(x * B / stream.length);
+const dtbShare = share(a0), programs = at >= 0 ? [cpio.length, len(cpio), share(a2 - a1)] : ['-', '-', '-'];
+const kernelAlone = at >= 0 ? Buffer.concat([image.subarray(0, at), image.subarray(at + cpio.length)]) : image;
+const kernel = [kernelAlone.length, len(kernelAlone), B - dtbShare - (at >= 0 ? programs[2] : 0)];
 const page = report.html + report.code - emMin.length - inMin.length;
 const rows = [
   ['kernel', ...kernel, 778240],
   ['user programs', ...programs, 61440],
   ['dtb', dtb.length, len(dtb), dtbShare, 2048],
-  ['emulator', emMin.length, len(emMin), emMin.length, 12288],
-  ['inspector', inMin.length, len(inMin), inMin.length, 16384],
+  ['emulator', emMin.length, len(Buffer.from(emMin)), emMin.length, 12288],
+  ['inspector', inMin.length, len(Buffer.from(inMin)), inMin.length, 16384],
   ['page and unpacker', page, '-', page, 10240],
   ['total', '-', '-', total, CAP],
 ];
