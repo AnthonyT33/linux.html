@@ -26,18 +26,19 @@ What works today:
 - **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node.
 - **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`. `/bin` also holds our own tools (#55): `ls`, `cat`, `mkdir` and `rm`, with no options. The shell also runs pipelines (`a | b | c`) and redirections (`< file`, `> file`, `>> file`), builtins included (#56).
 - **Our kernel prints nothing** (version 2, `PRINTK=n`, #81). There is no boot log and no `dmesg` (typing it gives `dmesg: not found`): the first thing on the console is the shell's `# `, at about 6.0 million instructions. The boot timeline in the inspector stays `-` for all four stages, because its markers are kernel and `login:` lines; it still works on `linux-ref.html`.
-- The packed page is about 373 KB with our kernel (372,591 B), which fits the cap with about 676 KB to spare and 384 KiB (393,216 B) with about 20.6 KB. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+- The packed page is about 312 KB with our kernel (311,549 B), which fits the cap with about 737 KB to spare and 320 KiB (327,680 B) with about 16 KB. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
 
 ## Versions
 
 - **Version 1**, tag `v1-410k`: 410,042 B. The kernel prints its boot log on the console, and `/bin/dmesg` reads it back. It is frozen and gets no fixes. To rebuild it: `git checkout v1-410k`, then `make kernel` and `make` (or `make size`). Switching between the tag and the current branch recompiles most of the kernel, because `PRINTK` touches nearly every object.
-- **Version 2**, the current branch: 372,591 B, for the 384 KiB goal (#81). The kernel is built with `PRINTK=n` and `INIT_STACK_NONE=y`, and `dmesg` is gone. Nothing is printed before the first `# `, at about 6.0 million instructions, and a failed boot leaves the console blank: the inspector (F8, F9) shows where the CPU is.
+- **Version 2**, tag `v2-372k`: 372,591 B, for the 384 KiB goal (#81). The kernel is built with `PRINTK=n` and `INIT_STACK_NONE=y`, and `dmesg` is gone. Nothing is printed before the first `# `, at about 6.0 million instructions, and a failed boot leaves the console blank: the inspector (F8, F9) shows where the CPU is. The payload is xz (RISC-V BCJ, then LZMA2). To rebuild it: `git checkout v2-372k`, then `make kernel` and `make`.
+- **Version 3**, the current branch: about 311.6 KB (311,549 B), for the 320 KiB goal (#77). The same kernel as version 2, with the payload in our own context-mixing format over our own RISC-V filter, which costs a decode of seconds instead of under one.
 
 There is no make variable to switch between them: the tag is the only way to build version 1.
 
 ## How to use it
 
-Open `linux.html` in any current desktop browser. The page decompresses the kernel with its own LZMA2 decoder (no browser decompression API), boots it, and shows the console. Click the page and type.
+Open `linux.html` in any current desktop browser. The page shows `Unpacking...` while it decompresses the kernel with its own context-mixing decoder (no browser decompression API), then boots it and shows the console. Click the page and type. The decode takes about 8 s in Node and Chromium on a fast machine (longer on a slow one) and about 42 MB of memory.
 
 The page is declared windows-1252 and carries the compressed kernel as raw bytes, one byte per character, so the browser must decode it as windows-1252 (`document.characterSet` shows it). From disk nothing overrides that. A web server that sends `Content-Type: text/html; charset=utf-8` (GitHub Pages does) overrides the page's own declaration, and the page then fails to boot, so serve it with no charset or with `windows-1252`, or offer it as a download.
 
@@ -89,7 +90,7 @@ The kernel builds in the Docker volume `lhtml-kernel`, because a Windows bind mo
 | Path | What is there |
 |---|---|
 | `emulator/` | The RISC-V emulator: CPU (`cpu.js`, `rv32i.js`), memory and devices (`memory.js`, `uart.js`, CLINT, power-off syscon), the assembled machine (`machine.js`), the Node runner (`node-runner.js`), a disassembler. Plain JavaScript, readable, commented with why. |
-| `web/` | The page: HTML template, terminal model, run loop and keyboard map, the LZMA2 decoder and the unpacker. |
+| `web/` | The page: HTML template, terminal model, run loop and keyboard map, the context-mixing decoder and the unpacker. |
 | `kernel/` | How our kernel is built: pinned version, fetch script, config fragment (one why-comment per option), build script. Kernel source is never committed. |
 | `dts/` | Our hand-written device tree (`machine.dts`), what the kernel reads to find memory, CPU, timer and serial port. |
 | `userland/` | Our own `init` and shell (no libc), built as flat binaries.  |
@@ -112,7 +113,7 @@ By design:
 
 Today:
 
-- The kernel is now within its size plan: our Image is 1,037,728 B raw, 360 KB with xz and the RISC-V filter. The packed page is 373 KB, 676 KB under the 1 MiB cap and 20.6 KB under 384 KiB (`make size CAP=393216` passes). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
+- The kernel is now within its size plan: our Image is 1,037,728 B raw, 298 KB with our RISC-V filter and context-mixing model (it was 360 KB with xz). The packed page is about 312 KB (311,549 B), 737 KB under the 1 MiB cap and 16 KB under 320 KiB (`make size CAP=327680`). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
 - Browser coverage: tested in Node and a simulated page; real-browser runs from disk (Chrome, Firefox, Safari) are still to be done.
