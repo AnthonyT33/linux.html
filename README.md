@@ -34,7 +34,7 @@ What works today:
 - **Version 2**, tag `v2-372k`: 372,591 B, for the 384 KiB goal (#81). The kernel is built with `PRINTK=n` and `INIT_STACK_NONE=y`, and `dmesg` is gone. Nothing is printed before the first `# `, at about 6.0 million instructions, and a failed boot leaves the console blank: the inspector (F8, F9) shows where the CPU is. The payload is xz (RISC-V BCJ, then LZMA2). To rebuild it: `git checkout v2-372k`, then `make kernel` and `make`.
 - **Version 3**, the current branch: about 311.6 KB (311,549 B), for the 320 KiB goal (#77). The same kernel as version 2, with the payload in our own context-mixing format over our own RISC-V filter, which costs a decode of seconds instead of under one.
 
-There is no make variable to switch between them: the tag is the only way to build version 1.
+There is no make variable to switch between them: the tags are the only way to build versions 1 and 2.
 
 ## How to use it
 

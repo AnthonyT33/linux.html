@@ -139,8 +139,9 @@ export function model(n, io) {
 // the 4 stream bytes it is looking at. Each bit splits the interval at m in
 // proportion to p: x <= m means 1. Once a and b agree on their top byte,
 // that byte is settled: shift it out and the next stream byte into x. Past
-// the end of d, d[q] is undefined, which | reads as 0: the encoder dropped
-// trailing zero bytes, and a cut stream still ends after n bytes.
+// the end of d, d[q] is undefined, which | reads as 0: the final
+// interval holds the last byte followed by zeros, and a cut stream still
+// ends after n bytes.
 //
 // Then the inverse filter (tools/cm-encode.js has the forward one and why
 // it is a bijection). Words i = 4k - 16 of the output, scanned while

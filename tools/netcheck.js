@@ -7,11 +7,13 @@
 import { readFileSync } from 'node:fs';
 
 // The payload: a block comment whose first character is not TAB, LF or
-// printable ASCII, removed up to its first `*/`. Pack writes the xz stream
+// printable ASCII, removed up to its first `*/`. Pack writes the CM stream
 // there one byte per character, so it is guest data that would give random
 // findings. Skipping it cannot hide a URL by accident: hand-written comments
-// start with a space or a letter, and the stream starts with an LZMA2
-// control byte (0x01, 0x02 or 0x80 and up), never printable.
+// start with a space or a letter, and pack puts the lead byte 0x01 before the
+// stream, so the comment always starts with a non-printable byte whatever the
+// stream holds. Do not drop the lead byte: without it the first stream byte
+// could be printable and the payload would be scanned.
 const PAYLOAD = /\/\*[^\t\n -~][^]*?\*\//g;
 
 // The rest of a URL or value, so a finding shows the whole address.

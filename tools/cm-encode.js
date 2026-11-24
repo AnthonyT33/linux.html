@@ -50,7 +50,8 @@ export function filter(x) {
 // The arithmetic coder of web/cm.js, encode side: the same interval split,
 // and each settled top byte is written. It ends with one byte past a's top
 // byte, which with the zeros the decoder reads past the end lies inside
-// the final interval, so trailing zero bytes can be dropped. at[j] is the
+// the final interval. (That byte is at least 1, so the stream never ends in
+// a zero that could be dropped.) at[j] is the
 // stream length once every bit of the first points[j] bytes is coded, the
 // report's measure of what each part of the input cost in context.
 export function encode(y, points = []) {
@@ -64,7 +65,6 @@ export function encode(y, points = []) {
     return bit;
   });
   out.push((a >>> 24) + 1);
-  while (out.length && out.at(-1) === 0) out.pop();
   return { stream: Uint8Array.from(out), at: points.map((j) => marks[j]) };
 }
 
