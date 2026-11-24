@@ -199,6 +199,11 @@ Two keys in the existing handler, nothing else.
 - Measured and rejected: `--ecma 2020`, `unsafe`, `unsafe_math`, `pure_getters`, `passes=5`, `wrap_func_args=false` (0 B each); `unsafe_methods` (+20 B).
 Costs: the build needs terser and GNU gzip in the image; the packer fails loudly on any import form other than `import { a, b } from './x.js';`.
 
+### Context-mixing payload in place of xz (#77, version 3)
+- Replaces xz + a 1,948 B LZMA2 decoder with a 2,841 B CM decoder: stream 359,902 -> 298,415 B, file -61,042 B net. Cost: about 8 s decode and 42 MB of tables.
+- One model source shared by encoder and decoder (no drift); integer-exact tables; a lead byte 0x01 keeps netcheck skipping the payload comment; the unpacker runs from a 99 ms timer so a static message paints first.
+- Own JAL/AUIPC filter, bijective, with a raw fallback when it would not be.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
