@@ -1,10 +1,13 @@
-// Tests for the 8250-style serial port in emulator/uart.js (issue #28).
+// Tests for the serial port in emulator/uart.js (issue #28, LiteUART registers spec 0059).
 //
-// The host maps uart(out, rx) at 0x10000000 as byte registers. A store to offset 0 (THR)
-// calls out(byte); a load from offset 0 (RBR) shifts one byte off the host's rx array;
-// offset 3 is LCR (bit 7 is DLAB, which turns offset 0 into the divisor latch, so a store
-// there is dropped); offset 5 is LSR, 0x60 with bit 0 set while rx is non-empty. Every
-// other offset reads 0 and ignores stores. Every case goes through bus.go, as the guest does.
+// The host maps uart(out, rx) at 0x10000000. 8250 personality (the reference kernel): a store
+// to offset 0 (THR) calls out(byte); a load from offset 0 (RBR) shifts one byte off the host's
+// rx array; offset 3 is LCR (bit 7 is DLAB, which turns offset 0 into the divisor latch, so a
+// store there is dropped); offset 5 is LSR, 0x60 with bit 0 set while rx is non-empty; offsets
+// 1, 2, 4, 6 and 7 read 0. LiteUART personality (our kernel, word accesses): RXTX at +0 (same as
+// RBR/THR), TXFULL at +4 (reads 0), RXEMPTY at +0x08 and EV_PENDING at +0x10, both loads with
+// no side effect. Every other offset ignores stores and never pops rx. Every case goes through
+// bus.go, as the guest does.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -94,7 +97,7 @@ test('RBR shifts bytes off rx in order and LSR is 0x60 with bit 0 set while rx i
   assert.equal(rd(LSR), 0x60, 'drained again');
 });
 
-test('IER, IIR, LCR, MCR, MSR and SCR read 0 whatever was stored, and reading them does not touch rx', () => {
+test('IER, IIR, LCR, MCR, MSR and SCR read 0 whatever was stored, with rx empty and with rx non-empty, and reading them does not touch rx', () => {
   const { rd, wr, rx, got } = rig();
   wr(FCR, 0xC7);
   wr(IER, 0x0F);
@@ -102,12 +105,120 @@ test('IER, IIR, LCR, MCR, MSR and SCR read 0 whatever was stored, and reading th
   wr(MCR, 0x0B);
   wr(MSR, 0xFF);
   wr(SCR, 0xA5);
+  const regs = [['IER', IER], ['IIR', FCR], ['LCR', LCR], ['MCR', MCR], ['MSR', MSR], ['SCR', SCR]];
+  for (const [name, o] of regs) assert.equal(rd(o), 0, name + ' reads 0 with rx empty');
   rx.push(0x41);
-  for (const [name, o] of [['IER', IER], ['IIR', FCR], ['LCR', LCR], ['MCR', MCR], ['MSR', MSR], ['SCR', SCR]])
-    assert.equal(rd(o), 0, name + ' reads 0');
+  for (const [name, o] of regs) assert.equal(rd(o), 0, name + ' reads 0 with rx non-empty');
   assert.equal(rd(LSR), 0x61, 'LSR unchanged');
   assert.equal(rd(THR), 0x41, 'RBR still holds the byte');
   assert.deepEqual(got, [], 'nothing was output');
+});
+
+test('a load at any offset from 0x09 to 0xFF other than 0x10 leaves a queued byte for the next load at +0', () => {
+  for (let o = 0x09; o < 0x100; o++) {
+    if (o === 0x10) continue;
+    const { rd, rx } = rig();
+    rx.push(0x55);
+    assert.doesNotThrow(() => rd(o), 'a load at +0x' + o.toString(16) + ' must not throw');
+    assert.equal(rd(THR), 0x55, 'a load at +0x' + o.toString(16) + ' must not pop rx');
+  }
+});
+
+test('a store at any offset from 0x08 to 0xFF is ignored: nothing reaches out and rx is untouched', () => {
+  for (let o = 0x08; o < 0x100; o++) {
+    const { wr, rd, rx, got } = rig();
+    rx.push(0x55);
+    assert.doesNotThrow(() => wr(o, 0x41), 'a store at +0x' + o.toString(16) + ' must not throw');
+    assert.deepEqual(got, [], 'a store at +0x' + o.toString(16) + ' must not reach out');
+    assert.equal(rd(THR), 0x55, 'a store at +0x' + o.toString(16) + ' must not pop rx');
+  }
+});
+
+const SIZES = [1, 2, 4];
+
+test('RXEMPTY at +0x08 reads 1 with rx empty, at every access size', () => {
+  const { bus } = rig();
+  for (const s of SIZES) assert.equal(bus.go(U + 0x08, s), 1, 'size ' + s);
+});
+
+test('RXEMPTY at +0x08 reads 0 while a byte 0 is queued, does not pop it, and reads 1 once +0 has taken it', () => {
+  for (const s of SIZES) {
+    const { bus, rx } = rig();
+    rx.push(0);
+    assert.equal(bus.go(U + 0x08, s), 0, 'size ' + s + ': byte 0 queued is non-empty');
+    assert.equal(bus.go(U + 0x08, s), 0, 'size ' + s + ': a second load still reads 0');
+    assert.deepEqual(rx, [0], 'size ' + s + ': rx still holds the byte');
+    assert.equal(bus.go(U, s), 0, 'size ' + s + ': +0 pops the byte');
+    assert.equal(bus.go(U + 0x08, s), 1, 'size ' + s + ': drained');
+  }
+});
+
+test('RXEMPTY follows the queue through +0 loads: 0, 0x41, 0, 0x0A, 1', () => {
+  const { bus, rx } = rig();
+  rx.push(0x41, 0x0A);
+  const seq = [0x08, 0, 0x08, 0, 0x08].map(o => bus.go(U + o, 4));
+  assert.deepEqual(seq, [0, 0x41, 0, 0x0A, 1]);
+});
+
+test('EV_PENDING at +0x10 reads 1 with rx empty, at every access size', () => {
+  const { bus } = rig();
+  for (const s of SIZES) assert.equal(bus.go(U + 0x10, s), 1, 'size ' + s);
+});
+
+test('EV_PENDING at +0x10 reads 3 while a byte 0 is queued, does not pop it, and reads 1 once +0 has taken it', () => {
+  for (const s of SIZES) {
+    const { bus, rx } = rig();
+    rx.push(0);
+    assert.equal(bus.go(U + 0x10, s), 3, 'size ' + s + ': byte 0 queued');
+    assert.equal(bus.go(U + 0x10, s), 3, 'size ' + s + ': a second load still reads 3');
+    assert.deepEqual(rx, [0], 'size ' + s + ': rx still holds the byte');
+    assert.equal(bus.go(U, s), 0, 'size ' + s + ': +0 pops the byte');
+    assert.equal(bus.go(U + 0x10, s), 1, 'size ' + s + ': drained');
+  }
+});
+
+test('the LiteUART word-access pattern: EV_ENABLE and EV_PENDING stores are inert, TXFULL reads 0, and a store at +0 reaches out once', () => {
+  const { bus, got } = rig();
+  bus.go(U + 0x14, 4, 2);
+  bus.go(U + 0x10, 4, 0x83);
+  assert.equal(bus.go(U + 0x04, 4), 0, 'TXFULL reads 0');
+  bus.go(U + 0x00, 4, 0x41);
+  assert.deepEqual(got, [0x41], 'out was called exactly once, with 0x41');
+  bus.go(U + 0x00, 4, 0x42);
+  assert.deepEqual(got, [0x41, 0x42], 'a later store at +0 still reaches out');
+});
+
+test('stores at +0x10 and +0x14 never act as LCR, whichever value they carry', () => {
+  for (const v of [0x80, 0x83, 0xBF, 0xFF]) for (const o of [0x10, 0x14]) {
+    const { bus, got } = rig();
+    bus.go(U + o, 4, v);
+    bus.go(U, 4, 0x41);
+    assert.deepEqual(got, [0x41], 'store 0x' + v.toString(16) + ' at +0x' + o.toString(16) + ' must not set DLAB');
+  }
+});
+
+test('the LiteUART polled receive loop yields the queued bytes in order and leaves rx empty', () => {
+  const { bus, rx } = rig();
+  rx.push(0x68, 0x69);
+  const bytes = [];
+  assert.ok(bus.go(U + 0x10, 4) & 2, 'EV_PENDING has EV_RX');
+  while (bus.go(U + 0x08, 4) === 0) {
+    bytes.push(bus.go(U, 4));
+    bus.go(U + 0x10, 4, 2);
+  }
+  assert.deepEqual(bytes, [0x68, 0x69]);
+  assert.deepEqual(rx, [], 'rx is empty');
+  assert.equal(bus.go(U + 0x10, 4) & 2, 0, 'EV_PENDING no longer has EV_RX');
+});
+
+test('the polled transmit gate: EV_PENDING bit 0 stays set with rx empty and while bytes are queued', () => {
+  const { bus, rx } = rig();
+  assert.equal(bus.go(U + 0x10, 4) & 1, 1, 'empty');
+  rx.push(0x41);
+  assert.equal(bus.go(U + 0x10, 4) & 1, 1, 'one queued');
+  bus.go(U, 4);
+  bus.go(U + 0x10, 4, 2);
+  assert.equal(bus.go(U + 0x10, 4) & 1, 1, 'drained and acknowledged');
 });
 
 test('a guest sb to THR outputs the byte and lbu from LSR and RBR see the queue, with no trap and no interrupt', () => {
