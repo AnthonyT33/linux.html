@@ -1,9 +1,9 @@
-// Shared by the pack tests, size-report.test.mjs, lzma.test.mjs and text-payload.test.mjs (issues #38, #65), not a test (its
-// name is not matched by `node --test`): the gates for tests that need terser, xz and the reference build, `pack()` that
-// spawns tools/pack.js, the report parsers, the xz helpers with C1 (the report's definition of "compressed"), the fixtures F
-// and A, `browserScript()` that turns the bytes of a packed file into the text a browser hands to its JS engine, `payloadOf()`
-// that reads the payload comment back, and `openPage()` and `roundTrip()` that run the script of a packed file in node:vm
-// against a stub document.
+// Shared by the pack tests, size-report.test.mjs, cm.test.mjs and text-payload.test.mjs (issues #38, #65, #77), not a test (its
+// name is not matched by `node --test`): the gates for tests that need terser and the reference build, `pack()` that spawns
+// tools/pack.js, the report parsers, the xz yardstick `xz` with C1 (CM4 compares the CM stream with it), the fixtures F and A,
+// `browserScript()` that turns the bytes of a packed file into the text a browser hands to its JS engine, `payloadOf()` that
+// reads the payload comment back, `staticText()` that reads the page's `<pre>` text, and `openPage()` and `roundTrip()` that
+// run the script of a packed file in node:vm against a stub document.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,11 +19,11 @@ export const REF_IMAGE = join(REPO, 'build', 'ref', 'Image');
 export const REF_DTB = join(REPO, 'build', 'dts', 'ref.dtb');
 
 const hasTerser = spawnSync('terser', ['--version'], { shell: true, stdio: 'ignore' }).status === 0;
-// The --riscv filter arrived in xz 5.6 and shows in --long-help only (memory proc-20261121-xz-riscv-long-help).
+// xz is only CM4's yardstick now. The --riscv filter arrived in xz 5.6 and shows in --long-help only (memory proc-20261121-xz-riscv-long-help).
 const hasXz = (() => { const r = spawnSync('xz', ['--long-help'], { encoding: 'utf8' }); return r.status === 0 && /--riscv/.test(r.stdout); })();
 
 // Same rule as riscv-tests and node-boot: runs, fails in the container (every container run sets LHTML_IN_CONTAINER=1),
-// or is skipped on a host, each time with a hint. The packer runs terser and xz, so `needsTerser` and `needsBuild` want both.
+// or is skipped on a host, each time with a hint. The packer runs terser, so `needsTerser` and `needsBuild` want it.
 function gate({ terser = false, xz: wantXz = false, refBuild = false }) {
   const missing = [];
   if (terser && !hasTerser) missing.push('terser is not on PATH: run in the container (make test)');
@@ -37,13 +37,12 @@ function gate({ terser = false, xz: wantXz = false, refBuild = false }) {
     test(name, { ...opts, skip: reason }, fn);
   };
 }
-export const needsXz = gate({ xz: true });
 export const needsXzBuild = gate({ xz: true, refBuild: true });
-export const needsTerser = gate({ terser: true, xz: true });
-export const needsBuild = gate({ terser: true, xz: true, refBuild: true });
+export const needsTerser = gate({ terser: true });
+export const needsBuild = gate({ terser: true, refBuild: true });
 
-// C1: the one raw filter chain of the payload, as pack.js passes it to xz (RISC-V BCJ, then LZMA2 with lc 0, lp 2, pb 2).
-// Only a re-tuned chain (spec 0055, G3) changes this list.
+// C1: the raw filter chain of the old payload (RISC-V BCJ, then LZMA2 with lc 0, lp 2, pb 2), kept as CM4's yardstick: the
+// CM stream must beat what xz made of the same bytes.
 export const C1 = ['--format=raw', '--riscv', '--lzma2=preset=9e,lc=0,lp=2,pb=2'];
 
 // The output of xz with `args` over `input`, as a Buffer.
@@ -52,9 +51,6 @@ export function xz(args, input) {
   assert.equal(r.status, 0, `xz ${args.join(' ')} exited ${r.status}: ${r.stderr}`);
   return r.stdout;
 }
-export const xzC1 = (p) => xz(C1, p);
-// The bytes xz decodes `stream` to under the filters in `filters` (for example '--riscv', '--lzma2').
-export const unxz = (stream, ...filters) => xz(['-dc', '--format=raw', ...filters], stream);
 
 export function prng(seed) {
   return () => {
@@ -66,8 +62,16 @@ export function prng(seed) {
 }
 export const bytes = (n, next) => Uint8Array.from({ length: n }, () => next() * 256);
 
-// Fixture F: 100,003 bytes of seeded noise and repeated text (so a compressor has something to find), and a 1,536-byte tree
-// holding the memory size word that machine() rewrites.
+// Words of `buf` (a Buffer or Uint8Array, read at 4-aligned offsets) whose low 12 bits are 0x117, an AUIPC into x2, get their first
+// byte changed. The CM filter (spec 0058) cannot represent an unpaired one, so this keeps fixture F inside what it can.
+function sanitize(buf) {
+  for (let i = 0; i + 4 <= buf.length; i += 4) if (buf[i] === 0x17 && (buf[i + 1] & 15) === 1) buf[i] ^= 1;
+  return buf;
+}
+
+// Fixture F (sanitized, spec 0058): 100,003 bytes of seeded noise and repeated text (so a compressor has something to find), and
+// a 1,536-byte tree holding the memory size word that machine() rewrites. The noise still holds JAL words with rd x1 or x5, so
+// the filter changes bytes, but no word that the filter would reject.
 export function fixtureF() {
   const next = prng(38), text = Buffer.from('one html file, one kernel, one shell; ');
   const image = new Uint8Array(100003);
@@ -77,47 +81,25 @@ export function fixtureF() {
   }
   const dtb = Buffer.from(bytes(1536, prng(1536)));
   dtb.writeUInt32BE(0x03ffc000, 0x13c);
-  return { image, dtb: new Uint8Array(dtb) };
+  return { image: sanitize(image), dtb: new Uint8Array(sanitize(dtb)) };
 }
 
-// Fixture A (spec 0056): the F tree and 262,144 bytes of seeded noise, so xz stores the image in stored chunks and every byte
-// passes through verbatim. Each block of `blocks` is written at its own 4 KiB-spaced offset, noise on both sides. The blocks
-// are the byte sequences that are hazards for a text payload in an HTML page (the end of a script, an escaped state, line
-// ends, NUL, the comment and escape look-alikes, replacement patterns, JS delimiters, high bytes, placeholder names and
-// things netcheck would flag). The seed and the offsets keep the xz RISC-V filter away from them; text-payload.test.mjs
-// asserts that they all reach X.
+// Fixture A (spec 0058): the F tree with 524,288 bytes of seeded noise after the image. Unsanitized noise holds unpaired AUIPC x2
+// words, so the filter fails and pack takes the unfiltered fallback (f = 0); the CM stream of noise is pseudo-random, so it holds
+// every byte value and every byte sequence that is a hazard for a text payload in an HTML page (the end of a script, `<!`, CR,
+// `*/`, replacement patterns). text-payload.test.mjs asserts that it does, from X itself.
 export function fixtureA() {
-  const { dtb } = fixtureF();
-  const image = Buffer.from(bytes(262144, prng(56)));
-  const t = (s) => Buffer.from(s, 'latin1');
-  const run = (from, to) => Buffer.from(Array.from({ length: to - from + 1 }, (_, i) => from + i));
-  const blocks = [
-    ['script end', t('</script>')], ['script end, upper case', t('</SCRIPT>')], ['script end, mixed case and slash', t('</sCrIpT/')],
-    ['script end, TAB', t('</script\t')], ['script end, LF', t('</script\n')], ['script end, FF', t('</script\f')],
-    ['script end, space', t('</script ')], ['double <', t('<</script>')], ['lone </', t('</')],
-    ['comment open', t('<!--')], ['comment open and script', t('<!--<script>')], ['double escaped', t('<<!--x<script >-->')], ['lone <!', t('<!')],
-    ['CR', t('\r')], ['CR LF', t('\r\n')], ['CR CR LF', t('\r\r\n')], ['LF CR', t('\n\r')],
-    ['NUL', t('\0')], ['NUL NUL NUL', t('\0\0\0')], ['NUL 0', t('\x000')], ['NUL 7', t('\x007')], ['NUL 9', t('\x009')], ['NUL 0x80', Buffer.from([0, 0x80])],
-    ['*', t('*')], ['**', t('**')], ['*/', t('*/')], ['/*', t('/*')], ['**/', t('**/')],
-    ['*M', t('*M')], ['*j', t('*j')], ['*o', t('*o')], ['*a', t('*a')], ['* CR', t('*\r')], ['<*o', t('<*o')],
-    ['$&', t('$&')], ['$`', t('$`')], ["$'", t("$'")], ['$$', t('$$')], ['$1', t('$1')], ['$<n>', t('$<n>')],
-    ['backslash', t('\\')], ['double quote', t('"')], ['single quote', t("'")], ['backtick', t('`')], ['${', t('${')],
-    ['0x80 to 0x9F', run(0x80, 0x9f)], ['0xA0 0xAD 0xFF', Buffer.from([0xa0, 0xad, 0xff])], ['UTF-8 BOM', Buffer.from([0xef, 0xbb, 0xbf])],
-    ['U+2028 in UTF-8', Buffer.from([0xe2, 0x80, 0xa8])], ['0x00 to 0xFF', run(0, 255)],
-    ['SPLIT', t('SPLIT')], ['PAYLOAD', t('PAYLOAD')],
-    ['network look-alikes', t('https://x.example/ src=x fetch( url(x) //cdn.example')],
-  ];
-  blocks.forEach(([, b], i) => b.copy(image, 4096 * (i + 1)));
-  return { image: new Uint8Array(image), dtb, blocks };
+  const { image, dtb } = fixtureF();
+  return { image: new Uint8Array(Buffer.concat([image, bytes(524288, prng(77))])), dtb };
 }
 
 // node <root>/tools/pack.js IMAGE DTB OUT, from a directory that is not the repo, so nothing depends on the cwd.
 export function pack(root, image, dtb, out) {
   return spawnSync(process.execPath, [join(root, 'tools', 'pack.js'), image, dtb, out],
-    { encoding: 'utf8', cwd: tmpdir(), maxBuffer: 64 << 20, timeout: 300000 });
+    { encoding: 'utf8', cwd: tmpdir(), maxBuffer: 64 << 20, timeout: 600000 });
 }
 
-export const LABELS = ['image', 'dtb', 'xz', 'payload', 'code', 'emulator', 'inspector', 'html', 'total', 'cap margin', '1e6 margin'];
+export const LABELS = ['image', 'dtb', 'cm', 'payload', 'code', 'emulator', 'inspector', 'html', 'total', 'cap margin', '1e6 margin'];
 
 // The report lines of stdout, as [label, number] pairs in the order printed.
 export function reportRows(stdout) {
@@ -197,14 +179,15 @@ export function browserScript(buf) {
   return content.replace(/\0/g, '\ufffd');
 }
 
-// The oracle for the payload comment (spec 0056): B is the bytes between the first `/*` of the file and the first `*/` after it,
-// X is B with every `*` and the code byte c after it replaced by c - 0x40.
+// The oracle for the payload comment (spec 0056, 0058): B is the bytes between the first `/*` of the file and the first `*/` after
+// it, B[0] is the lead byte 0x01, and X is B[1..] with every `*` and the code byte c after it replaced by c - 0x40.
 export function payloadOf(buf) {
   buf = Buffer.from(buf.buffer, buf.byteOffset, buf.length);
   const open = buf.indexOf('/*'), close = open < 0 ? -1 : buf.indexOf('*/', open + 2);
   assert.ok(close > open, 'the file has no block comment holding a payload');
   const B = buf.subarray(open + 2, close), X = [];
-  for (let i = 0; i < B.length; i++) {
+  assert.equal(B[0], 0x01, 'the payload comment does not start with the lead byte 0x01');
+  for (let i = 1; i < B.length; i++) {
     if (B[i] !== 0x2a) { X.push(B[i]); continue; }
     assert.ok(i + 1 < B.length, 'the payload comment ends with a lone *');
     X.push(B[++i] - 0x40);
@@ -212,24 +195,41 @@ export function payloadOf(buf) {
   return { B: Buffer.from(B), X: Buffer.from(X) };
 }
 
+// The text between <pre> and </pre> in the page the file holds, as a browser shows it before any script runs (spec 0058).
+export function staticText(buf) {
+  const m = /<pre>([^<]*)<\/pre>/.exec(Buffer.from(buf.buffer, buf.byteOffset, buf.length).toString('latin1'));
+  assert.ok(m, 'the file has no <pre>...</pre>');
+  return m[1];
+}
+
 const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
 
-// K1 and the packing tests: boot gets the two parts byte for byte, as real Uint8Arrays, once, and a machine built from them
-// equals one built from the originals.
+// boot got the two parts byte for byte, as real Uint8Arrays: the call spied by `openPage`'s `boot`.
+export function assertBootCall(c, image, dtb) {
+  assert.deepStrictEqual(c.tags, ['[object Uint8Array]', '[object Uint8Array]']);
+  assert.equal(c.copy[0].length, image.length, 'image length');
+  assert.equal(c.copy[1].length, dtb.length, 'dtb length');
+  assert.ok(same(c.copy[0], image), 'the first argument is not the image');
+  assert.ok(same(c.copy[1], dtb), 'the second argument is not the dtb');
+}
+export const spyBoot = (calls) => (...a) => calls.push({ a, tags: a.map((x) => Object.prototype.toString.call(x)), copy: a.map((x) => Uint8Array.from(x ?? [])) });
+
+// K1 and the packing tests: the page's callbacks run until boot is called (the unpacker decodes from one timer, spec 0058); boot
+// gets the two parts byte for byte, as real Uint8Arrays, once, and a machine built from them equals one built from the originals.
 export async function roundTrip(out, image, dtb) {
   const calls = [];
-  const page = openPage(out, { boot: (...a) => calls.push({ a, tags: a.map((x) => Object.prototype.toString.call(x)), copy: a.map((x) => Uint8Array.from(x ?? [])) }) });
+  const page = openPage(out, { boot: spyBoot(calls) });
   try {
     assert.equal(page.loadError, null, `loading the script threw: ${page.loadError?.stack}`);
-    await page.wait(() => calls.length > 0, 'boot was called');
+    for (let n = 0; calls.length === 0; n++) {
+      assert.ok(n < 10, 'ten callbacks ran and boot was not called');
+      assert.ok(page.live, 'the page left nothing scheduled and boot was not called');
+      page.fire();
+    }
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(calls.length, 1, `boot was called ${calls.length} times`);
     const [c] = calls;
-    assert.deepStrictEqual(c.tags, ['[object Uint8Array]', '[object Uint8Array]']);
-    assert.equal(c.copy[0].length, image.length, 'image length');
-    assert.equal(c.copy[1].length, dtb.length, 'dtb length');
-    assert.ok(same(c.copy[0], image), 'the first argument is not the image');
-    assert.ok(same(c.copy[1], dtb), 'the second argument is not the dtb');
+    assertBootCall(c, image, dtb);
     const { machine } = await import('../emulator/machine.js');
     const got = machine(c.a[0], c.a[1], () => {}), want = machine(image, dtb, () => {});
     assert.equal(got.cpu.regs[11], want.cpu.regs[11], 'a1');
@@ -238,7 +238,8 @@ export async function roundTrip(out, image, dtb) {
 }
 
 // Runs the script a browser would run for the packed file `outFile` (browserScript) in a vm context that offers what the page
-// needs and nothing more: a document with one pre, Uint8Array, a fake clock and a one-callback scheduler. There is no atob,
+// needs and nothing more: a document with one pre (holding the file's static <pre> text, as a browser shows it), Uint8Array, a fake
+// clock and a one-callback scheduler. There is no atob,
 // Blob, Response, DecompressionStream, fetch, XMLHttpRequest or WebSocket, so a page that still decodes base64 or decompresses
 // with the browser's streams fails to load. Uint8Array is the host's, so arrays share one realm. With `boot`, the page's own
 // `boot =` assignment is a silent no-op and the spy is called.
@@ -246,6 +247,7 @@ export async function roundTrip(out, image, dtb) {
 export function openPage(outFile, { boot } = {}) {
   const script = browserScript(readFileSync(outFile));
   const { pre, document } = stubDocument();
+  pre.textContent = staticText(readFileSync(outFile));
   let slept = 0, ticks = 0, ids = 0;
   const page = { pre, live: null, ctx: null, loadError: null, rejected: null };
   const sandbox = {
