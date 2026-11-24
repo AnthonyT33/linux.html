@@ -82,7 +82,9 @@ CONFIG_TTY=y
 # No 8250 driver: its core, port code, OF glue with its large match table and
 # its early console all go. Our UART answers the 8250 registers too
 # (emulator/uart.js), because the reference kernel still binds the tree's
-# "ns16550a" compatible; our kernel binds "litex,liteuart" instead.
+# "ns16550a" compatible; our kernel binds "litex,liteuart" instead. With
+# LiteUART in its place: Image -32,904 B raw, linux.html -8,185 B (measured
+# in spec 0059).
 # CONFIG_SERIAL_8250 is not set
 # Only there to satisfy SERIAL_LITEUART's "depends on LITEX", which it
 # selects. The SoC controller driver itself never probes: the tree has no
