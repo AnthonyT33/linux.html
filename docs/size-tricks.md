@@ -226,3 +226,8 @@ Entries for the kernel, compression and packing go in [SIZE.md](SIZE.md) as they
 - One shared literal `"< >>"` for all three operators, indexed by `c - '<'`: -4 B.
 - Not smaller: always_inline on `mv`, `noreturn` on main, merging the target flag into the word flag (+4), testing operators in their own branch first (+8), the three spellings of the openat flags (identical code).
 - `#pragma GCC optimize("no-asynchronous-unwind-tables")` does nothing per function; the 152 B .eh_frame of sh stays a flatcc.sh candidate (see size-candidates.md).
+
+### Version 2: no printk (#81)
+- `CONFIG_PRINTK` off removes the message strings, the log ring, vsprintf share and the boot log: -34,143 B in the file (Image -111,520 B raw). The 8250 console still registers, so `/dev/console` and the shell work; the cost is a silent failed boot.
+- `INIT_STACK_NONE` instead of the default `INIT_STACK_ALL_ZERO` drops the stack zero-fill code: -3,201 B. Fine for a guest that runs only our own programs.
+- Removing a program from the archive can save less than its size: `dmesg` freed 512 B of archive but only 107 B in the file, because the freed bytes became alignment padding in the Image.

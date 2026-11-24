@@ -104,7 +104,8 @@ Baseline Image 1,913,772 B raw, 731,786 B gzip. Default-y extras pulled in by TT
 Status after #61 (measured figures in `docs/notes/m7.md`, "#61"):
 - DONE in #61: `VT` off (with `INPUT`, serio, PS/2, HID), all seven `RD_*` off (with `XZ_DEC` and the other decompressors), `LOG_BUF_SHIFT=12`, legacy and Unix98 PTYs off. Also `BINFMT_ELF_FDPIC` off, `RISCV_EFFICIENT_UNALIGNED_ACCESS` and `INITRAMFS_PRESERVE_MTIME` off (from #60's list).
 - REJECTED in #61: `SERIAL_8250_16550A_VARIANTS=n` (+11 B: the probe code stays compiled because of the run-time `UPF_FULL_PROBE` test) and `SERIAL_8250_NR_UARTS=1` (+36 B: it sizes only a bss array).
-- Open: `PRINTK` strings (decision #4 keeps boot messages for the 1 MiB build).
+- DONE in #81 (version 2): `PRINTK` off (-34,143 B), `INIT_STACK_NONE` (-3,201 B), `dmesg` removed (-107 B). See `docs/notes/m7.md`.
+- Open after #81: the page boot timeline code (about 130 B) can never find a stage on our kernel (first thing to cut if bytes are short); earlycon `bootargs` in the DTB (D4) is now dead text; the 8250 console and tty layer are the next big lever (#78, #79).
 
 ## Found in #52 (for Milestone 7)
 - DONE in #61 (linux.html -75,664 B). All seven RD_* decompressors (and XZ_DEC) are unneeded now that the initramfs is uncompressed. Measured, not committed: raw Image 1,913,772 -> 1,799,084 (-114,688 B), gzip 731,859 -> 675,070 (-56,789 B).
