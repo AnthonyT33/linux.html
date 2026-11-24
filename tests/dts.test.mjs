@@ -94,6 +94,13 @@ function str(n, name) {
   return Buffer.from(d.subarray(0, d.length - 1)).toString('latin1');
 }
 
+// A string list property: the NUL-separated strings, in order.
+function strs(n, name) {
+  const d = prop(n, name);
+  assert.strictEqual(d[d.length - 1], 0, `${name} is not NUL-terminated`);
+  return Buffer.from(d.subarray(0, d.length - 1)).toString('latin1').split('\0');
+}
+
 // --- the machine and the bus ------------------------------------------------
 
 const fresh = (out = () => {}) => machine(new Uint8Array(4), new Uint8Array(readFileSync(DTB)), out);
@@ -167,9 +174,9 @@ needs([DTB], 'make dtb', 'memory: device_type memory at the bus RAM base and siz
   assertWindow(fresh().cpu.bus, reg[0], reg[1], 'memory');
 });
 
-needs([DTB], 'make dtb', 'uart: ns16550a with a non-zero clock, at the bus address where a store reaches out(), window edges exact', {}, () => {
+needs([DTB], 'make dtb', 'uart: compatible is exactly ["ns16550a", "litex,liteuart"], with a non-zero clock, at the bus address where a store reaches out(), window edges exact', {}, () => {
   const n = at(tree(), '/uart@10000000');
-  assert.deepStrictEqual(str(n, 'compatible'), 'ns16550a');
+  assert.deepStrictEqual(strs(n, 'compatible'), ['ns16550a', 'litex,liteuart']);
   assert.ok(cells(n, 'clock-frequency')[0] !== 0, 'clock-frequency is 0');
   const [base, size] = cells(n, 'reg');
   const out = [];
@@ -228,14 +235,14 @@ needs([DTB], 'make dtb', 'cpus: timebase 1 MHz and hart 0 as rv32ima; the boot h
   assert.strictEqual(str(cpu, 'riscv,isa'), 'rv32ima');
 });
 
-needs([DTB], 'make dtb', 'chosen: bootargs is exactly earlycon and stdout-path names the ns16550a uart node', {}, () => {
+needs([DTB], 'make dtb', 'chosen: bootargs is exactly earlycon and stdout-path names the uart node, which keeps both compatibles', {}, () => {
   const root = tree();
   const chosen = at(root, '/chosen');
   // The 8250 OF earlycon takes the port from stdout-path; console=ttyS0 is not needed.
   assert.strictEqual(str(chosen, 'bootargs'), 'earlycon');
   const path = str(chosen, 'stdout-path');
   const target = at(root, path.split(':')[0]);
-  assert.strictEqual(str(target, 'compatible'), 'ns16550a');
+  assert.deepStrictEqual(strs(target, 'compatible'), ['ns16550a', 'litex,liteuart']);
   assert.strictEqual(target, at(root, '/uart@10000000'));
 });
 
