@@ -9,12 +9,12 @@ The boot loader (here `machine()`) passes the blob's address in a1. The kernel w
 | Node | Read by | Through |
 |---|---|---|
 | `/` | the FDT code | `#address-cells` and `#size-cells` = 1: how many 32-bit cells each child's `reg` address and size take |
-| `/chosen` | early FDT scan, then the 8250 OF earlycon and the serial core | `bootargs` is the command line. `stdout-path` names the UART, which bare `earlycon` uses for the early console and the serial core makes the preferred console (ttyS0) |
+| `/chosen` | early FDT scan, then the OF earlycon (8250 for the reference kernel, LiteUART for ours) and the serial core | `bootargs` is the command line. `stdout-path` names the UART, which bare `earlycon` uses for the early console and the serial core makes the preferred console (ttyS0 on the reference kernel, ttyLXU0 on ours) |
 | `/memory@80000000` | early FDT memory scan | `device_type = "memory"` and `reg`: RAM base and size (`emulator/memory.js`) |
 | `/cpus` | `time_init` | `timebase-frequency`: mtime ticks per second (1 MHz, one tick per step at 1 MIPS) |
 | `/cpus/cpu@0` | arch/riscv cpu enumeration | `reg` = hart id (a0), `compatible = "riscv"`, `riscv,isa` (6.18 reads this older property only with `CONFIG_RISCV_ISA_FALLBACK=y`, see `kernel/README.md`) |
 | `.../interrupt-controller` | `irq-riscv-intc` | `compatible = "riscv,cpu-intc"`: the hart's local interrupts |
-| `/uart@10000000` | `8250_of` and the 8250 OF earlycon | `compatible = "ns16550a"`, `reg`, a non-zero `clock-frequency`. No `interrupts`: polled |
+| `/uart@10000000` | `8250_of` and the 8250 OF earlycon (reference kernel); `liteuart` and its OF earlycon (our kernel) | `compatible = "ns16550a", "litex,liteuart"`: each kernel binds the driver it has, and the device answers both register sets. `reg`, a non-zero `clock-frequency` (the 8250 refuses a port without it). No `interrupts`: polled |
 | `/clint@11000000` | `timer-clint` | `compatible = "riscv,clint0"`, `reg`, `interrupts-extended` = intc software (3) and timer (7) |
 | `/syscon@11100000` | `syscon` (MFD) | `compatible = "syscon"`, `reg`: a regmap over `emulator/syscon.js` |
 | `/poweroff` | `syscon-poweroff` | `regmap`, `offset`, `value`: power-off writes 0x5555, and the machine stops |
