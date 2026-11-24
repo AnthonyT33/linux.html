@@ -125,3 +125,47 @@ There is no persistent data, access control or audit trail. Every input is a bui
 - **Emulator, inspector, page, DTB, programs.** 0 B. The emulator uses 0 of its 12,288 B budget (0%).
 - **Runtime.** C1 may change the steps slightly (smaller xarray nodes); C5 changes instruction selection. Rule K(c) bounds both.
 - **Cut first.** Nothing is left to cut inside this scope. The next levers, in order, are the flatcc unwind flags (Out of Scope), spec 0059 rank 5 (the KCFLAGS probe), then rank 2 (the Goldfish TTY).
+
+## Results (measured 2026-11-24, implementer)
+**Null result (OQ5).** No candidate saved bytes, so nothing is committed to `kernel/config.fragment` and the total stays at 303,364 B. "Lower than 303,364 B" is not met.
+
+### M0 and T1
+- **M0 holds.** Image 1,004,824 B raw (795,787 non-zero, sha256 `3b58695b739a6095...`), `linux.html` 303,364 B, kernel-boot 5 of 5, first prompt 5,963,776 steps, last prompt 11,141,120. Rows (raw / alone / in file): kernel 999,192 / 288,570 / 290,743; dtb 1,088 / 408 / 410; emulator 4,154 / 2,235 / 4,154.
+- **T1, the `drivers/tty` rows.** The identity checks hold: 1,037,728 B with the `1909850^` fragment, then 1,004,824 B with HEAD's. `breakdown.md` lists only the top 30 objects. So the per-object lines below come from `size -B` over `vmlinux.a`, the same source `breakdown.sh` uses.
+
+| State | Objects | Text | Data | Bss | Image | % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| before (8250, `1909850^`) | 21 | 109,766 | 2,702 | 2,585 | 112,468 | 10.8 |
+| after (LiteUART, HEAD) | 17 | 78,014 | 2,305 | 293 | 80,319 | 8.0 |
+| change | -4 | -31,752 | -397 | -2,292 | -32,149 | |
+
+| Object (text / data / bss) | Before | After |
+| --- | --- | --- |
+| `8250/8250_port.o` (the only 8250 line in `breakdown.md`'s top 30) | 19,774 / 236 / 0 | - |
+| `8250/8250_of.o` | 5,930 / 112 / 0 | - |
+| `8250/8250_core.o` | 5,311 / 260 / 2,276 | - |
+| `8250/8250_early.o` | 2,168 / 0 / 0 | - |
+| `8250/8250_platform.o` | 2,019 / 125 / 16 | - |
+| `serial/liteuart.o` | - | 3,450 / 336 / 0 |
+| `drivers/soc/litex/litex_soc_ctrl.o` (not under `drivers/tty`) | - | 1,089 / 112 / 0 |
+
+After the change, `vmlinux.a` holds no `8250` object. The other 16 `drivers/tty` objects are byte-for-byte the same size in both states.
+
+### Chain table
+Every candidate was measured on M0, because each earlier one was rejected. The "before" figure is 303,364 B in every row.
+
+| # | Image raw | Non-zero | `linux.html` | Saving | First prompt | Last prompt | `.config` diff | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| C1 `BASE_SMALL=y` | 1,004,824 | 795,503 (-284) | 303,399 | +35 | 5,963,776 | 11,010,048 | `BASE_SMALL` only | rejected, K(a) |
+| C2 `CPU_MITIGATIONS` off | - | - | - | - | - | - | - | rejected: cannot be set (below) |
+| C3 `LEGACY_TIOCSTI` off | 1,004,824 | 795,787 | 303,364 | 0 | 5,963,776 | 11,141,120 | `LEGACY_TIOCSTI` only | rejected, K(a); A3 holds |
+| C4 `LDISC_AUTOLOAD` off | 1,004,824 | 795,787 | 303,364 | 0 | 5,963,776 | 11,141,120 | `LDISC_AUTOLOAD` only | rejected, K(a); A3 holds |
+| C5 `CMODEL_MEDLOW=y` | 1,004,824 | 801,250 (+5,463) | 309,423 | +6,059 | 5,963,776 | 11,010,048 | `CMODEL_MEDLOW=y`, `CMODEL_MEDANY` not set, `ARCH_SUPPORTS_LTO_CLANG` lost | rejected, K(a) |
+
+- **C1.** The raw Image stays the same size (it is padded), but its non-zero bytes fall by 284. The CM payload compresses it 35 B worse. Boot passes 5 of 5, and only the last prompt moves (2 chunks earlier).
+- **C2: A2 was wrong for this symbol.** In 6.18 `CPU_MITIGATIONS` is a `def_bool y` with no prompt (`arch/Kconfig:16`, inside `if !ARCH_CONFIGURES_CPU_MITIGATIONS`, which only x86 selects). `make kernel` stopped at the fragment check: `# CONFIG_CPU_MITIGATIONS is not set not in final .config`. Turning it off needs a kernel patch, which is out of scope.
+- **C3, C4.** Each Image is byte-identical to M0's (sha256 `3b58695b739a6095...` for M0, C3, C4 and the final rebuild).
+- **C5.** The packer printed no fallback line, so the filter stayed on (f is not 0). The kernel stream in the file grew from 290,743 to 296,779 B. `ARCH_SUPPORTS_LTO_CLANG` is a hidden symbol that depends only on `CMODEL_MEDANY`, so K(d) holds and K(a) is the part that fails. This fits A5 (not verified by disassembly): the CM filter rewrites medany's `auipc` pairs, but it does not touch medlow's `lui` pairs. C5 was rejected, so R4 was not run on it.
+
+### F1 on the final fragment (byte-identical to 1e42cc3)
+`kernel/test-build.sh` with fakes passes 38 of 38, including B9p and B12. The final rebuild gives Image 1,004,824 B (same sha256) and `make size` gives 303,364 B, exit 0. `node tools/netcheck.js linux.html` exits 0. KERNEL_BOOT passes 5 of 5 (5,963,776 / 11,141,120 steps). `KERNEL_REAL_BUILD=1 kernel/test-build.sh` passes R1 to R5, and R1's list is unchanged. `make test` is the orchestrator's run.
