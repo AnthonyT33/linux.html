@@ -562,12 +562,13 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   need "Image is not empty" nonempty "$RT/r/build/kernel/Image"
   for l in 'CONFIG_32BIT=y' 'CONFIG_ARCH_RV32I=y' '# CONFIG_MMU is not set' 'CONFIG_RISCV_M_MODE=y' \
            'CONFIG_PHYS_RAM_BASE_FIXED=y' 'CONFIG_PHYS_RAM_BASE=0x80000000' 'CONFIG_CLINT_TIMER=y' \
-           'CONFIG_TTY=y' 'CONFIG_SERIAL_8250=y' 'CONFIG_SERIAL_8250_CONSOLE=y' \
-           'CONFIG_SERIAL_OF_PLATFORM=y' 'CONFIG_SERIAL_EARLYCON=y' 'CONFIG_BLK_DEV_INITRD=y' \
+           'CONFIG_TTY=y' 'CONFIG_LITEX_SOC_CONTROLLER=y' 'CONFIG_SERIAL_LITEUART=y' \
+           'CONFIG_SERIAL_LITEUART_CONSOLE=y' 'CONFIG_SERIAL_EARLYCON=y' 'CONFIG_BLK_DEV_INITRD=y' \
            'CONFIG_BINFMT_FLAT=y' 'CONFIG_RISCV_ISA_FALLBACK=y' \
            'CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"' 'CONFIG_INITRAMFS_COMPRESSION_NONE=y'; do
     need "config has $l" hasline "$RT/r/build/kernel/config" "$l"
   done
+  need "config has no CONFIG_SERIAL_8250= line" test -z "$(grep '^CONFIG_SERIAL_8250=' "$RT/r/build/kernel/config")"
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
   need "vmlinux is RISC-V" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'RISC-V'"
   need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, bin/cat, bin/ls, bin/mkdir, bin/rm, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh bin/cat bin/ls bin/mkdir bin/rm proc tmp"
@@ -613,7 +614,7 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   cp "$RT/frag.notty" "$RK/config.fragment"
   rrun
   need "non-zero exit, not a timeout (rc $rrc)" test "$rrc" -ne 0 -a "$rrc" -ne 124
-  need "names CONFIG_SERIAL_8250=y as not in the final .config" hasline "$RT/o" "build.sh: config.fragment: CONFIG_SERIAL_8250=y not in final .config"
+  need "names CONFIG_SERIAL_LITEUART=y as not in the final .config" hasline "$RT/o" "build.sh: config.fragment: CONFIG_SERIAL_LITEUART=y not in final .config"
   need "no '  CC ' line: make Image never ran" test -z "$(grep '^  CC ' "$RT/o")"
   need "build/kernel/Image does not exist" nofile "$RT/r/build/kernel/Image"
   fin
