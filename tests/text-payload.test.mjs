@@ -1,10 +1,12 @@
-// The byte-per-character payload of tools/pack.js (spec 0056, issues #76, #65): the xz stream X is written into the page one byte
-// per character inside one block comment, in a page declared windows-1252, with `*` as the escape lead. Every test works on
-// bytes: the packed file is read as a Buffer, `browserScript` of tests/pack-page.mjs plays the browser (its own windows-1252
-// table, NUL to U+FFFD, CR to LF, the end of the script), and `payloadOf` reads the comment back. E1 packs fixture A, whose
-// blocks are the byte sequences that would break an HTML page (a script end, `<!--`, CR, NUL, `*/`, replacement patterns, ...)
-// and boots it through the simulation. E2 pins the shape of the file, E3 the escape, E5 checks the simulation itself, and S2
-// bounds the decoder. They need terser and xz on PATH (the gate of pack-page.mjs), except E5.
+// The byte-per-character payload of tools/pack.js (spec 0056, issues #76, #65; spec 0058, issue #77): the CM stream X is written
+// into the page one byte per character inside one block comment, after the lead byte 0x01, in a page declared windows-1252, with
+// `*` as the escape lead. Every test works on bytes: the packed file is read as a Buffer, `browserScript` of tests/pack-page.mjs
+// plays the browser (its own windows-1252 table, NUL to U+FFFD, CR to LF, the end of the script), and `payloadOf` reads the
+// comment back. E1 packs fixture A (512 KiB of noise after fixture F's tree: the filter cannot code it, so pack takes the
+// unfiltered path, and its stream holds the byte sequences that would break an HTML page: a script end, `<!`, CR, `*/`,
+// replacement patterns) and boots it through the simulation. E2 pins the shape of the file, E3 the escape, E5 checks the
+// simulation itself, S2 bounds the unpacker, and U1 and U2 pin the message in the `<pre>` and the one timer that defers the
+// decode so the message can paint. They need terser on PATH (the gate of pack-page.mjs), except E5.
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO, WINDOWS_1252, browserScript, fixtureA, fixtureF, needsTerser, pack, payloadOf, roundTrip, xzC1 } from './pack-page.mjs';
+import { REPO, WINDOWS_1252, assertBootCall, browserScript, fixtureA, fixtureF, needsTerser, openPage, pack, payloadOf, roundTrip, spyBoot, staticText } from './pack-page.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'text-payload-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -25,23 +27,29 @@ function packed(name, { image, dtb }) {
     writeFileSync(join(dir, 'dtb'), dtb);
     const r = pack(REPO, join(dir, 'Image'), join(dir, 'dtb'), out);
     assert.equal(r.status, 0, `pack failed (${r.status}): ${r.stderr}`);
-    return { out, file: readFileSync(out), stdout: r.stdout };
+    return { out, file: readFileSync(out), stdout: r.stdout, stderr: r.stderr };
   })();
 }
 const F = fixtureF(), A = fixtureA();
 const packF = () => packed('f', F);
 const packA = () => packed('a', A);
-const xOf = ({ image, dtb }) => xzC1(Buffer.concat([dtb, image]));
+const compressed = {};
+const cmOf = async (name, { image, dtb }) => compressed[name] ??= (await import('../tools/cm-encode.js')).compress(Uint8Array.from(Buffer.concat([dtb, image])));
 
-needsTerser('E1 fixture A, full of byte sequences that break a text page, packs with a clean netcheck and round-trips through the browser simulation', { timeout: 300000 }, async () => {
-  const X = xOf(A);
-  const lost = A.blocks.filter(([, b]) => !X.includes(b)).map(([name]) => name);
-  assert.deepStrictEqual(lost, [], 'blocks that xz rewrote or dropped, so the fixture no longer tests them');
+needsTerser('E1 fixture A, whose stream holds every byte value and the sequences that break a text page, takes the unfiltered path, packs with a clean netcheck and round-trips through the browser simulation', { timeout: 300000 }, async () => {
+  const c = await cmOf('a', A), X = Buffer.from(c.stream);
+  assert.equal(c.f, 0, 'fixture A passes the filter, so pack would not take the unfiltered path');
   for (let v = 0; v < 256; v++) assert.ok(X.includes(v), `X holds no byte 0x${v.toString(16)}`);
+  const missing = ['</', '<!', '*/', '\r', '\r\n', '$&', '$`', "$'"].filter((s) => !X.includes(Buffer.from(s, 'latin1')));
+  assert.deepStrictEqual(missing, [], 'byte sequences that X does not hold, so the fixture no longer tests them');
+  const { file, stderr } = packA();
+  assert.ok(stderr.includes('filter'), `pack did not say that it dropped the filter: ${stderr}`);
+  const { netcheck } = await import('../tools/netcheck.js');
+  assert.deepStrictEqual(netcheck(file.toString('latin1')), [], 'the packed page has a netcheck finding');
   await roundTrip(packA().out, A.image, A.dtb);
 });
 
-needsTerser('E2 the packed file has no BOM, the meta in the first 1,024 bytes before any high byte, one script, one payload comment, text outside it, and the template before the script', { timeout: 120000 }, () => {
+needsTerser('E2 the packed file has no BOM, the meta in the first 1,024 bytes before any high byte, one script, one payload comment that starts with 0x01, text outside it, and the template before the script', { timeout: 120000 }, async () => {
   const { file } = packF(), text = file.toString('latin1');
 
   assert.ok(![[0xef, 0xbb, 0xbf], [0xfe, 0xff], [0xff, 0xfe]].some((bom) => bom.every((x, i) => file[i] === x)), 'the file starts with a BOM');
@@ -61,7 +69,8 @@ needsTerser('E2 the packed file has no BOM, the meta in the first 1,024 bytes be
   const open = text.indexOf('/*'), close = text.indexOf('*/');
   assert.ok(open >= 0 && close > open, `the first /* is at ${open} and the first */ at ${close}`);
   assert.equal(text.split('*/').length - 1, 1, 'the file holds more than one */');
-  assert.ok(close - open - 2 >= xzC1(Buffer.concat([F.dtb, F.image])).length, 'the first comment is too short to hold the payload');
+  assert.ok(close - open - 2 >= (await cmOf('f', F)).stream.length + 1, 'the first comment is too short to hold the payload');
+  assert.equal(file[open + 2], 0x01, 'the first byte of the comment is not the lead byte 0x01');
 
   const stray = [];
   for (let i = 0; i < file.length; i++) {
@@ -77,14 +86,14 @@ needsTerser('E2 the packed file has no BOM, the meta in the first 1,024 bytes be
   assert.equal(text.slice(0, text.indexOf('<script>')), template.slice(0, template.indexOf('<script>')));
 });
 
-needsTerser('E3 the payload comment of fixture A decodes to X byte for byte and costs at most the escapes the contract names', { timeout: 300000 }, (t) => {
-  const X = xOf(A), { B, X: got } = payloadOf(packA().file);
+needsTerser('E3 the payload comment of fixture A decodes to the compress stream byte for byte and costs at most the lead byte and the escapes the contract names', { timeout: 300000 }, async (t) => {
+  const X = Buffer.from((await cmOf('a', A)).stream), { B, X: got } = payloadOf(packA().file);
   const at = got.findIndex((b, i) => b !== X[i]);
   assert.ok(got.equals(X), `X has ${X.length} bytes, the comment decodes to ${got.length}; first difference at ${at}`);
   let escapes = 0;
   X.forEach((b, i) => { if (b === 0x0d || b === 0x2a || (i > 0 && X[i - 1] === 0x3c && (b === 0x2f || b === 0x21))) escapes++; });
   t.diagnostic(`|X| ${X.length}, |B| ${B.length}, overhead ${B.length - X.length} B (${((B.length - X.length) / X.length * 100).toFixed(3)}%), contract allows ${escapes}`);
-  assert.ok(B.length <= X.length + escapes, `|B| ${B.length} is above |X| ${X.length} + ${escapes}`);
+  assert.ok(B.length <= 1 + X.length + escapes, `|B| ${B.length} is above 1 + |X| ${X.length} + ${escapes}`);
 });
 
 test('E5 the browser simulation maps 0x80, 0x81 and 0x9F, ends lines, NUL and the script as a browser does, throws where a browser would not run the page, and has the table of TextDecoder', () => {
@@ -119,11 +128,35 @@ test('E5 the browser simulation maps 0x80, 0x81 and 0x9F, ends lines, NUL and th
   assert.equal(browserScript(page(all.toString('latin1'))), td.decode(all), 'bytes 1 to 255 without CR through the simulation against TextDecoder');
 });
 
-needsTerser('S2 web/unpack.js minified alone is 300 bytes or less', (t) => {
+needsTerser('S2 web/unpack.js minified alone is 340 bytes or less', (t) => {
   const source = readFileSync(join(REPO, 'web', 'unpack.js'), 'utf8').replace(/\r\n/g, '\n');
   const r = spawnSync('terser --toplevel -m -c passes=3 -f ascii_only', { input: source, encoding: 'utf8', shell: true });
   assert.equal(r.status, 0, `terser failed: ${r.stderr}`);
   const size = r.stdout.trim().replace(/;$/, '').length;
   t.diagnostic(`web/unpack.js minified: ${size} B`);
-  assert.ok(size <= 300, `${size} B is above the 300 B budget`);
+  assert.ok(size <= 340, `${size} B is above the 340 B budget`);
+});
+
+needsTerser('U1 the page holds one pre, and its static text is 1 to 32 printable ASCII bytes without <, > or &', { timeout: 120000 }, () => {
+  const { file } = packF();
+  assert.equal((file.toString('latin1').match(/<pre/g) ?? []).length, 1, 'count of <pre');
+  const message = staticText(file);
+  assert.match(message, /^[\x20-\x7e]{1,32}$/, `the text of the pre is ${JSON.stringify(message)}`);
+  assert.ok(!/[<>&]/.test(message), `the text of the pre holds <, > or &: ${JSON.stringify(message)}`);
+});
+
+needsTerser('U2 at load the page has called nothing and has one callback pending after 16 to 99 ms; that callback calls boot once with the image and the DTB', { timeout: 120000 }, () => {
+  const calls = [], page = openPage(packF().out, { boot: spyBoot(calls) });
+  try {
+    assert.equal(page.loadError, null, `loading the script threw: ${page.loadError?.stack}`);
+    assert.equal(calls.length, 0, 'boot was called while the script loaded');
+    assert.ok(page.live, 'no callback is pending after load');
+    assert.ok(page.live.ms >= 16 && page.live.ms <= 99, `the callback is pending after ${page.live.ms} ms`);
+    page.fire();
+    assert.equal(calls.length, 1, `boot was called ${calls.length} times by the callback`);
+    assertBootCall(calls[0], F.image, F.dtb);
+    assert.equal(page.ctx.p, page.pre, 'the unpacker changed the global p, which the template uses for the pre');
+    assert.equal(typeof page.ctx.t, 'function', 'the unpacker changed the global t, which the template uses for the terminal');
+    assert.equal(typeof page.ctx.show, 'function', 'the unpacker changed the global show, which the template uses for the screen');
+  } finally { page.close(); }
 });
