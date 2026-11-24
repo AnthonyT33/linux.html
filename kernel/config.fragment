@@ -1,7 +1,7 @@
 # Merged over `make tinyconfig` by kernel/build.sh, which then checks that
 # every line below survived `make olddefconfig`. The result is an RV32, no-MMU,
 # M-mode kernel linked at our RAM base, with no printk (no kernel messages at
-# all), an 8250 serial console, initramfs support and flat binaries, and no
+# all), a LiteUART serial console, initramfs support and flat binaries, and no
 # modules, networking or block layer.
 #
 # Every option line has a why-comment directly above it. A comment never starts
@@ -62,7 +62,7 @@ CONFIG_HZ_100=y
 # CONFIG_PRINTK is not set
 # The serial console and /dev/console need it.
 CONFIG_TTY=y
-# No virtual terminals: there is no screen or keyboard, our console is ttyS0,
+# No virtual terminals: there is no screen or keyboard, our console is ttyLXU0,
 # and /init opens the static /dev/console node. VT is the only option that
 # selects INPUT, so this also drops the input layer, serio, the PS/2 keyboard
 # and mouse drivers, HID and the dummy console: Image -236,264 B raw,
@@ -79,16 +79,25 @@ CONFIG_TTY=y
 # registered at boot: without both, the first prompt comes at 7.2M steps
 # instead of 16.3M. Image -8,260 B raw, linux.html -5,360 B (measured in #61).
 # CONFIG_LEGACY_PTYS is not set
-# Our UART is 8250-style.
-CONFIG_SERIAL_8250=y
-# Registers ttyS0 as a console: /dev/console (c 5 1) opens the registered
+# No 8250 driver: its core, port code, OF glue with its large match table and
+# its early console all go. Our UART answers the 8250 registers too
+# (emulator/uart.js), because the reference kernel still binds the tree's
+# "ns16550a" compatible; our kernel binds "litex,liteuart" instead.
+# CONFIG_SERIAL_8250 is not set
+# Only there to satisfy SERIAL_LITEUART's "depends on LITEX", which it
+# selects. The SoC controller driver itself never probes: the tree has no
+# litex,soc-controller node.
+CONFIG_LITEX_SOC_CONTROLLER=y
+# The LiteUART driver, much smaller than the 8250 one. It finds the UART from
+# the tree's second compatible, "litex,liteuart", and polls it from a timer,
+# because the node has no interrupts.
+CONFIG_SERIAL_LITEUART=y
+# Registers ttyLXU0 as a console: /dev/console (c 5 1) opens the registered
 # console, so without it /init gets no fds 0 to 2. It prints no kernel
-# messages now. It still selects the uart8250 earlycon, which has nothing to
+# messages now. It still selects the LiteUART earlycon, which has nothing to
 # print.
-CONFIG_SERIAL_8250_CONSOLE=y
-# Finds the UART from the device tree (compatible "ns16850").
-CONFIG_SERIAL_OF_PLATFORM=y
-# Guard: earlycon, selected by SERIAL_8250_CONSOLE.
+CONFIG_SERIAL_LITEUART_CONSOLE=y
+# Guard: earlycon, selected by SERIAL_LITEUART_CONSOLE.
 CONFIG_SERIAL_EARLYCON=y
 # Initramfs support; the archive is built in (the next two lines).
 CONFIG_BLK_DEV_INITRD=y
