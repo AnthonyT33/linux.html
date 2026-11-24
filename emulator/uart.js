@@ -38,8 +38,10 @@
 // steps, and each load at +0 shifts one byte off the front (FIFO). An empty rx
 // reads 0, because shift() gives undefined and the Bus mask turns that into 0.
 // The queue is unbounded; values outside 0 to 255 are unspecified and the Bus
-// masks them on load. Driver startup reads RBR once to clear it, so a byte
-// pushed before the port opens is dropped, as on real hardware.
+// masks them on load. The 8250 driver reads RBR once at startup to clear it, so a byte
+// pushed before the port opens is dropped, as on real hardware; the LiteUART
+// driver does not, so such a byte stays queued and reaches the shell at the
+// first poll.
 //
 // Polled, no interrupt, in both personalities. The node has no "interrupts"
 // property (and ours must have none either), so both drivers poll on a timer
@@ -82,8 +84,8 @@
 //
 // What the code does with accesses outside that map:
 // - stores to every offset except 0 and 3 are ignored;
-// - loads at 9 to 0xFF other than 0x10 read RXEMPTY or EV_PENDING (the decode
-//   only tests o > 7 and o > 8), which no driver reads; they never pop rx.
+// - loads at 9 to 0xFF other than 0x10 read EV_PENDING's value, 1 or 3 (the
+//   decode only tests o > 7 and o > 8), which no driver reads; they never pop rx.
 
 /** A UART (8250 and LiteUART registers) that writes bytes to out(byte) and reads them from the host's rx array. */
 export const uart = (out, rx, lcr) => ({
