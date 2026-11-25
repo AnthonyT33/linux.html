@@ -219,4 +219,4 @@ Today:
 
 ## Licence and sources
 
-Our code is MIT-licensed. The Linux kernel is GPL-2.0; the exact version (6.18.64), its checksum, our config and any patches are in `kernel/`, which is the source offer for the build. The reference image used in the early milestones is a third-party prebuilt kernel pinned by checksum in `tools/ref/`. A `LICENSE` file has not been added yet.
+Our code is MIT-licensed (see `LICENSE`). The Linux kernel is GPL-2.0; the exact version (6.18.64), its checksum, our config and any patches are in `kernel/`, which is the source offer for the build. The reference image used in the early milestones is a third-party prebuilt kernel pinned by checksum in `tools/ref/`.
