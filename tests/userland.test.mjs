@@ -366,6 +366,43 @@ gated('AC9: a program that does not compile fails the build and the error names 
   assert.match(r.stderr, /bad\.c/);
 });
 
+// Section names of a 32-bit little-endian ELF, read from its section header table. Requiring .text proves the
+// parse worked, so "no .eh_frame" can never pass on an unreadable file.
+function sectionNames(file) {
+  assert.ok(isElf(file), `${file} is not an ELF`);
+  const b = readFileSync(file);
+  const shoff = b.readUInt32LE(32), shentsize = b.readUInt16LE(46), shnum = b.readUInt16LE(48), shstrndx = b.readUInt16LE(50);
+  const sh = (i) => shoff + i * shentsize;
+  const strtab = b.readUInt32LE(sh(shstrndx) + 16);
+  const names = [];
+  for (let i = 0; i < shnum; i++) {
+    const at = strtab + b.readUInt32LE(sh(i));
+    names.push(b.toString('latin1', at, b.indexOf(0, at)));
+  }
+  assert.ok(names.includes('.text'), `${file}: the section table has no .text (${names.join(' ')})`);
+  return names;
+}
+const unwind = (file) => sectionNames(file).filter((s) => s === '.eh_frame' || s === '.eh_frame_hdr');
+
+gated('U1a: no program make builds carries an unwind section (.eh_frame, .eh_frame_hdr) in its .flt.gdb or its .elf', needBuild, () => {
+  const { t } = builtTree();
+  for (const p of programs(t)) {
+    for (const f of [`${p}.flt.gdb`, `${p}.elf`]) assert.deepEqual(unwind(out(t, f)), [], `${f} has unwind tables`);
+  }
+});
+
+gated('U1b: flatcc.sh alone, with no other flags, builds hello without an unwind section, as a .flt and as an ELF', needBuild, () => {
+  const d = fresh();
+  const env = { ...process.env };
+  delete env.FLATCC_ELF;
+  const flat = spawnSync('sh', ['tools/flatcc.sh', '-Os', '-o', join(d, 'hello.flt'), 'userland/hello.c'], { cwd: ROOT, encoding: 'utf8', env });
+  assert.equal(flat.status, 0, flat.stderr);
+  const elf = spawnSync('sh', ['tools/flatcc.sh', '-Os', '-o', join(d, 'hello.elf'), 'userland/hello.c'], { cwd: ROOT, encoding: 'utf8', env: { ...env, FLATCC_ELF: '1' } });
+  assert.equal(elf.status, 0, elf.stderr);
+  assert.deepEqual(unwind(join(d, 'hello.flt.gdb')), [], 'hello.flt.gdb has unwind tables');
+  assert.deepEqual(unwind(join(d, 'hello.elf')), [], 'hello.elf has unwind tables');
+});
+
 // A newc cpio with /init (the flat binary) and /dev/console (character device 5:1), as smoke.sh packs.
 function newc(init) {
   const parts = [];
