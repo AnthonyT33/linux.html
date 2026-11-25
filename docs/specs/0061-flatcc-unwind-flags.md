@@ -137,3 +137,30 @@ There is no persistent data, access control, audit trail, migration or pin regis
 - **`linux.html`:** expected 303,364 to 303,220 B (-144, the prototype's measurement); the flags alone give -109.
 - **Emulator:** 0 of 12,288 B (0%). **Runtime:** first prompt unchanged at 5,963,776 steps (measured).
 - **Cut first:** nothing is left in this scope. Next come the KCFLAGS probe (0059 rank 5), then the Goldfish TTY (rank 2).
+
+## Results (measured 2026-11-24, implementer)
+**Kept.** K holds on all five parts: `linux.html` is 303,220 B, 144 B below 303,364 B and equal to the prototype's figure. Code commit `49b34c9`. M0 was not rebuilt here; its figures are spec 0060's results (Image sha256 `3b58695b739a6095...`).
+
+### C1 record
+Each build removed `build/userland`, then ran `make kernel` and `make size` in the container. Both rebuilt the programs, `usr/initramfs_data.cpio` and `vmlinux`.
+
+| Program | `.flt` | `.text` |
+| --- | ---: | ---: |
+| init | 328 | 0xb0 |
+| sh | 1,840 | 0x658 |
+| cat | 400 | 0xf4 |
+| ls | 464 | 0x140 |
+| mkdir, rm | 304 each | 0xa0 |
+| hello (not packed) | 264 | 0x68 |
+| **packed** | **3,640** | |
+
+- `initramfs.cpio` 5,120 B (10 blocks).
+- Image 1,004,824 B raw (unchanged, padded), 795,609 non-zero (-178), sha256 `5ecaf80be7b6b5df...`.
+- `make size` exit 0, total 303,220. Rows (raw / alone / in file): kernel 999,704 / 288,570 / 290,729 (in file -14); user programs 5,120 / 1,460 / 1,294 (in file -130); dtb, emulator, inspector and the page unchanged.
+- K(e): both builds give `linux.html` sha256 `65da42d1c260a9bb67491e2402f0db3ca64096da4c34303fd4882a816048ccd6`, and the same Image and `.flt` hashes.
+- K(b), K(c): `KERNEL_BOOT=1 node --test tests/kernel-boot.test.mjs` 5 of 5. First prompt 5,963,776 steps (unchanged), last prompt 11,010,048 (M0 11,141,120; recorded, does not gate).
+
+### E1 (implementer's part)
+- `tests/userland.test.mjs` run twice in the container: 30 tests, 29 pass, 0 fail, 1 opt-in skip (AC11) both times, with U1a, U1b, U2 and AC5 passing.
+- `node tools/netcheck.js linux.html` exits 0.
+- `kernel/test-build.sh` and `make test` are the orchestrator's run.
