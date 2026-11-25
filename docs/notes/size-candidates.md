@@ -1,6 +1,6 @@
 # Emulator size candidates
 
-Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tight (see `docs/SIZE.md` and the "Size is the primary goal" rule in `.claude/PROJECT.md`). Numbers are estimates of minified bytes; re-measure before acting.
+Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tight (see `docs/SIZE.md` and the "size is the primary goal" rule in `docs/design.md`). Numbers are estimates of minified bytes; re-measure before acting.
 
 ## From #15 (skeleton: `memory.js`, `cpu.js`)
 
