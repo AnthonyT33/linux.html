@@ -139,7 +139,7 @@ There is no persistent data, access control, audit trail, migration or pin regis
 - **Cut first:** nothing is left in this scope. Next come the KCFLAGS probe (0059 rank 5), then the Goldfish TTY (rank 2).
 
 ## Results (measured 2026-11-24, implementer)
-**Kept.** K holds on all five parts: `linux.html` is 303,220 B, 144 B below 303,364 B and equal to the prototype's figure. Code commit `49b34c9`. M0 was not rebuilt here; its figures are spec 0060's results (Image sha256 `3b58695b739a6095...`).
+**Kept.** K holds on all five parts: `linux.html` is 303,220 B, 144 B below 303,364 B and equal to the prototype's figure. Code commit `43d1fc6`. M0 was not rebuilt here; its figures are spec 0060's results (Image sha256 `3b58695b739a6095...`).
 
 ### C1 record
 Each build removed `build/userland`, then ran `make kernel` and `make size` in the container. Both rebuilt the programs, `usr/initramfs_data.cpio` and `vmlinux`.
