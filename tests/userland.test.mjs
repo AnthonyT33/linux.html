@@ -403,6 +403,37 @@ gated('U1b: flatcc.sh alone, with no other flags, builds hello without an unwind
   assert.deepEqual(unwind(join(d, 'hello.elf')), [], 'hello.elf has unwind tables');
 });
 
+// One section's bytes, by exact name. Parsing the ELF here keeps U2 independent of flatcc.sh and of any tool but the compiler.
+function sectionBytes(file, name) {
+  assert.ok(isElf(file), `${file} is not an ELF`);
+  const b = readFileSync(file);
+  const shoff = b.readUInt32LE(32), shentsize = b.readUInt16LE(46), shnum = b.readUInt16LE(48), shstrndx = b.readUInt16LE(50);
+  const sh = (i) => shoff + i * shentsize;
+  const strtab = b.readUInt32LE(sh(shstrndx) + 16);
+  for (let i = 0; i < shnum; i++) {
+    const at = strtab + b.readUInt32LE(sh(i));
+    if (b.toString('latin1', at, b.indexOf(0, at)) !== name) continue;
+    const off = b.readUInt32LE(sh(i) + 16), size = b.readUInt32LE(sh(i) + 20);
+    return b.subarray(off, off + size);
+  }
+  assert.fail(`${file} has no ${name} section`);
+}
+
+gated('U2: in every program the bytes between the end of .text and data_start are zero, and the bytes before them are the ELF\'s .text', needBuild, () => {
+  const { t } = builtTree();
+  const bad = [];
+  for (const p of programs(t)) {
+    const flt = readFileSync(out(t, `${p}.flt`));
+    const text = sectionBytes(out(t, `${p}.flt.gdb`), '.text');
+    const te = HDR + text.length, ds = header(flt).dataStart;
+    const gap = flt.subarray(te, ds);
+    if (te > ds) bad.push(`${p}: .text ends at 0x${te.toString(16)}, after data_start 0x${ds.toString(16)}`);
+    if (!gap.every((x) => x === 0)) bad.push(`${p}: the gap [0x${te.toString(16)}, 0x${ds.toString(16)}) holds non-zero bytes ${gap.toString('hex')}`);
+    if (!flt.subarray(HDR, te).equals(text)) bad.push(`${p}: bytes 0x40..0x${te.toString(16)} of the .flt are not the ELF's .text`);
+  }
+  assert.deepEqual(bad, []);
+});
+
 // A newc cpio with /init (the flat binary) and /dev/console (character device 5:1), as smoke.sh packs.
 function newc(init) {
   const parts = [];
