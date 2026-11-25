@@ -1,7 +1,8 @@
 # Merged over `make tinyconfig` by kernel/build.sh, which then checks that
 # every line below survived `make olddefconfig`. The result is an RV32, no-MMU,
-# M-mode kernel linked at our RAM base, with printk, an 8250 serial console,
-# initramfs support and flat binaries, and no modules, networking or block layer.
+# M-mode kernel linked at our RAM base, with no printk (no kernel messages at
+# all), a LiteUART serial console, initramfs support and flat binaries, and no
+# modules, networking or block layer.
 #
 # Every option line has a why-comment directly above it. A comment never starts
 # with "# CONFIG_", because only the exact not-set form may. A line whose
@@ -20,6 +21,18 @@ CONFIG_ARCH_RV32I=y
 CONFIG_RISCV_M_MODE=y
 # Our emulator has no C extension: a 16-bit instruction would trap.
 # CONFIG_RISCV_ISA_C is not set
+# Our emulator does misaligned loads and stores like aligned ones and never
+# traps on them (emulator/rv32i.js), so the misaligned-access trap handler
+# and the boot-time speed probe are dead code. Also drops -mstrict-align, so
+# the compiler may emit misaligned accesses: on a machine that traps on them
+# this kernel would fault. linux.html -2,365 B (measured in #61).
+CONFIG_RISCV_EFFICIENT_UNALIGNED_ACCESS=y
+# No stack-variable initialisation. The default, INIT_STACK_ALL_ZERO (our GCC
+# has -ftrivial-auto-var-init=zero), zeroes every stack variable at function
+# entry, which hardens against leaking old stack contents. With no MMU any
+# program can read all memory anyway, so here it protects nothing.
+# linux.html -3,201 B on top of PRINTK off (measured in spec 0057).
+CONFIG_INIT_STACK_NONE=y
 # Link at the RAM base, not 0: no-MMU kernels are relocatable and linked at 0
 # unless this is set.
 CONFIG_PHYS_RAM_BASE_FIXED=y
@@ -39,28 +52,91 @@ CONFIG_CLINT_TIMER=y
 # (init's shell never ran in 1e9 steps). 10,000 steps per tick boots /init in
 # about 18M steps and respawns the shell in about 0.4M (measured in #53).
 CONFIG_HZ_100=y
-# Keep boot messages, even in the 1 MiB build.
-CONFIG_PRINTK=y
+# No printk: printk becomes an empty stub, so the boot log, every message
+# string, the log ring and syslog(2) are gone. Panics and oopses print nothing
+# too, so a failed boot is a blank console and only the inspector shows where
+# the CPU is. The serial console still registers, so /dev/console works.
+# Version 1 (tag v1-410k) keeps the messages (decision #4). LOG_BUF_SHIFT
+# depends on this, so its line went too. Image -111,520 B raw, linux.html
+# -34,143 B (measured in spec 0057).
+# CONFIG_PRINTK is not set
 # The serial console and /dev/console need it.
 CONFIG_TTY=y
-# Our UART is 8250-style.
-CONFIG_SERIAL_8250=y
-# Kernel messages on ttyS0; also builds the uart8250 earlycon.
-CONFIG_SERIAL_8250_CONSOLE=y
-# Finds the UART from the device tree (compatible "ns16850").
-CONFIG_SERIAL_OF_PLATFORM=y
-# Guard: earlycon, selected by SERIAL_8250_CONSOLE.
+# No virtual terminals: there is no screen or keyboard, our console is ttyLXU0,
+# and /init opens the static /dev/console node. VT is the only option that
+# selects INPUT, so this also drops the input layer, serio, the PS/2 keyboard
+# and mouse drivers, HID and the dummy console: Image -236,264 B raw,
+# linux.html -153,078 B (measured in #61).
+# CONFIG_VT is not set
+# No input layer (keyboard, mouse, HID): no such device exists, and input comes
+# from the serial port. tinyconfig already leaves it off once VT is gone; named
+# so the check fails if a new option ever selects it again.
+# CONFIG_INPUT is not set
+# No pseudo-terminals: our shell runs on the console, and nothing (a terminal
+# emulator, sshd) opens /dev/ptmx. Unix98 PTYs also build devpts.
+# CONFIG_UNIX98_PTYS is not set
+# No BSD /dev/ptyXX pairs either, for the same reason. Their 256 pairs were
+# registered at boot: without both, the first prompt comes at 7.2M steps
+# instead of 16.3M. Image -8,260 B raw, linux.html -5,360 B (measured in #61).
+# CONFIG_LEGACY_PTYS is not set
+# No 8250 driver: its core, port code, OF glue with its large match table and
+# its early console all go. Our UART answers the 8250 registers too
+# (emulator/uart.js), because the reference kernel still binds the tree's
+# "ns16550a" compatible; our kernel binds "litex,liteuart" instead. With
+# LiteUART in its place: Image -32,904 B raw, linux.html -8,185 B (measured
+# in spec 0059).
+# CONFIG_SERIAL_8250 is not set
+# Only there to satisfy SERIAL_LITEUART's "depends on LITEX", which it
+# selects. The SoC controller driver itself never probes: the tree has no
+# litex,soc-controller node.
+CONFIG_LITEX_SOC_CONTROLLER=y
+# The LiteUART driver, much smaller than the 8250 one. It finds the UART from
+# the tree's second compatible, "litex,liteuart", and polls it from a timer,
+# because the node has no interrupts.
+CONFIG_SERIAL_LITEUART=y
+# Registers ttyLXU0 as a console: /dev/console (c 5 1) opens the registered
+# console, so without it /init gets no fds 0 to 2. It prints no kernel
+# messages now. It still selects the LiteUART earlycon, which has nothing to
+# print.
+CONFIG_SERIAL_LITEUART_CONSOLE=y
+# Guard: earlycon, selected by SERIAL_LITEUART_CONSOLE.
 CONFIG_SERIAL_EARLYCON=y
 # Initramfs support; the archive is built in (the next two lines).
 CONFIG_BLK_DEV_INITRD=y
 # Pack our root filesystem into Image. Absolute: kbuild reads it from its
 # objtree in the volume, and every container run mounts the repo at /work.
 CONFIG_INITRAMFS_SOURCE="/work/userland/initramfs.list"
-# Uncompressed: the page compresses everything once, and with RD_GZIP on the
-# choice would otherwise default to GZIP.
+# Unpacked files get the kernel's clock time, not the archive's mtime: that is
+# 0 for every entry (build.sh fixes the build time) and nothing here reads it.
+# Drops the utime calls and the deferred directory-mtime list. Only unpacking
+# changes; the archive's bytes do not depend on it. linux.html -317 B
+# (measured in #61).
+# CONFIG_INITRAMFS_PRESERVE_MTIME is not set
+# Uncompressed: the page compresses everything once. Named, because if RD_GZIP
+# (below) were ever turned back on, the choice would default to GZIP.
 CONFIG_INITRAMFS_COMPRESSION_NONE=y
+# No initramfs decompressors: our archive is stored uncompressed, so none of
+# them ever runs. Each one also brings its library (zlib inflate, bzip2, LZMA,
+# XZ with its seven branch filters, LZO, LZ4, zstd with xxhash). All seven off:
+# Image -106,496 B raw, linux.html -75,664 B (measured in #61).
+# CONFIG_RD_GZIP is not set
+# bzip2 decompressor, as above.
+# CONFIG_RD_BZIP2 is not set
+# LZMA decompressor, as above.
+# CONFIG_RD_LZMA is not set
+# XZ decompressor, as above; it is the only user of XZ_DEC.
+# CONFIG_RD_XZ is not set
+# LZO decompressor, as above.
+# CONFIG_RD_LZO is not set
+# LZ4 decompressor, as above.
+# CONFIG_RD_LZ4 is not set
+# zstd decompressor, as above; it is the only user of ZSTD_DECOMPRESS.
+# CONFIG_RD_ZSTD is not set
 # No MMU means user programs are bFLT flat binaries.
 CONFIG_BINFMT_FLAT=y
+# No FDPIC ELF loader: every program we ship is bFLT. It is the only option
+# selecting ELFCORE, so that goes too. linux.html -4,624 B (measured in #61).
+# CONFIG_BINFMT_ELF_FDPIC is not set
 # Everything is built in; this also guards against a select turning it on.
 # CONFIG_MODULES is not set
 # No networking.

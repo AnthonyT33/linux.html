@@ -122,7 +122,7 @@ function assertWalks(buf, label) {
 // The programs the tree ships: hello (kept for the sys tests), init, sh and the tools (milestone 6), plus whatever a test adds.
 function programs(t) {
   const names = readdirSync(join(t, 'userland')).filter((f) => f.endsWith('.c')).map((f) => f.slice(0, -2)).sort();
-  for (const p of ['hello', 'init', 'sh', 'cat', 'dmesg', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
+  for (const p of ['hello', 'init', 'sh', 'cat', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/${p}.c is missing`);
   return names;
 }
 const sizeOf = (t, p) => `${p}.flt: ${statSync(out(t, `${p}.flt`)).size}`;
@@ -168,10 +168,10 @@ gated('AC3: the loader\'s GOT walk accepts the .flt of every program (hello, ini
 });
 
 // The design gives user programs 60 KiB. What counts is what the guest's archive packs: the .flt files its list names.
-gated('budget (issue #55): the .flt programs userland/initramfs.list packs (init, sh and the five tools at least) add up to at most 61,440 bytes', needBuild, (t) => {
+gated('budget (issue #55): the .flt programs userland/initramfs.list packs (init, sh and the four tools at least) add up to at most 61,440 bytes', needBuild, (t) => {
   const { t: d } = builtTree();
   const names = [...readFileSync(join(ROOT, 'userland', 'initramfs.list'), 'utf8').matchAll(/^file\s+\S+\s+\/work\/build\/userland\/([^\s/]+)\.flt\s/gm)].map((m) => m[1]);
-  for (const p of ['init', 'sh', 'cat', 'dmesg', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/initramfs.list packs no ${p}.flt`);
+  for (const p of ['init', 'sh', 'cat', 'ls', 'mkdir', 'rm']) assert.ok(names.includes(p), `userland/initramfs.list packs no ${p}.flt`);
   let total = 0;
   for (const p of names) {
     assert.ok(existsSync(out(d, `${p}.flt`)), `${p}.flt was not built`);
@@ -364,6 +364,74 @@ gated('AC9: a program that does not compile fails the build and the error names 
   const r = make(t);
   assert.ok(r.status !== 0 && r.status !== null, `make exited ${r.status} with a broken program in userland/`);
   assert.match(r.stderr, /bad\.c/);
+});
+
+// Section names of a 32-bit little-endian ELF, read from its section header table. Requiring .text proves the
+// parse worked, so "no .eh_frame" can never pass on an unreadable file.
+function sectionNames(file) {
+  assert.ok(isElf(file), `${file} is not an ELF`);
+  const b = readFileSync(file);
+  const shoff = b.readUInt32LE(32), shentsize = b.readUInt16LE(46), shnum = b.readUInt16LE(48), shstrndx = b.readUInt16LE(50);
+  const sh = (i) => shoff + i * shentsize;
+  const strtab = b.readUInt32LE(sh(shstrndx) + 16);
+  const names = [];
+  for (let i = 0; i < shnum; i++) {
+    const at = strtab + b.readUInt32LE(sh(i));
+    names.push(b.toString('latin1', at, b.indexOf(0, at)));
+  }
+  assert.ok(names.includes('.text'), `${file}: the section table has no .text (${names.join(' ')})`);
+  return names;
+}
+const unwind = (file) => sectionNames(file).filter((s) => s === '.eh_frame' || s === '.eh_frame_hdr');
+
+gated('U1a: no program make builds carries an unwind section (.eh_frame, .eh_frame_hdr) in its .flt.gdb or its .elf', needBuild, () => {
+  const { t } = builtTree();
+  for (const p of programs(t)) {
+    for (const f of [`${p}.flt.gdb`, `${p}.elf`]) assert.deepEqual(unwind(out(t, f)), [], `${f} has unwind tables`);
+  }
+});
+
+gated('U1b: flatcc.sh alone, with no other flags, builds hello without an unwind section, as a .flt and as an ELF', needBuild, () => {
+  const d = fresh();
+  const env = { ...process.env };
+  delete env.FLATCC_ELF;
+  const flat = spawnSync('sh', ['tools/flatcc.sh', '-Os', '-o', join(d, 'hello.flt'), 'userland/hello.c'], { cwd: ROOT, encoding: 'utf8', env });
+  assert.equal(flat.status, 0, flat.stderr);
+  const elf = spawnSync('sh', ['tools/flatcc.sh', '-Os', '-o', join(d, 'hello.elf'), 'userland/hello.c'], { cwd: ROOT, encoding: 'utf8', env: { ...env, FLATCC_ELF: '1' } });
+  assert.equal(elf.status, 0, elf.stderr);
+  assert.deepEqual(unwind(join(d, 'hello.flt.gdb')), [], 'hello.flt.gdb has unwind tables');
+  assert.deepEqual(unwind(join(d, 'hello.elf')), [], 'hello.elf has unwind tables');
+});
+
+// One section's bytes, by exact name. Parsing the ELF here keeps U2 independent of flatcc.sh and of any tool but the compiler.
+function sectionBytes(file, name) {
+  assert.ok(isElf(file), `${file} is not an ELF`);
+  const b = readFileSync(file);
+  const shoff = b.readUInt32LE(32), shentsize = b.readUInt16LE(46), shnum = b.readUInt16LE(48), shstrndx = b.readUInt16LE(50);
+  const sh = (i) => shoff + i * shentsize;
+  const strtab = b.readUInt32LE(sh(shstrndx) + 16);
+  for (let i = 0; i < shnum; i++) {
+    const at = strtab + b.readUInt32LE(sh(i));
+    if (b.toString('latin1', at, b.indexOf(0, at)) !== name) continue;
+    const off = b.readUInt32LE(sh(i) + 16), size = b.readUInt32LE(sh(i) + 20);
+    return b.subarray(off, off + size);
+  }
+  assert.fail(`${file} has no ${name} section`);
+}
+
+gated('U2: in every program the bytes between the end of .text and data_start are zero, and the bytes before them are the ELF\'s .text', needBuild, () => {
+  const { t } = builtTree();
+  const bad = [];
+  for (const p of programs(t)) {
+    const flt = readFileSync(out(t, `${p}.flt`));
+    const text = sectionBytes(out(t, `${p}.flt.gdb`), '.text');
+    const te = HDR + text.length, ds = header(flt).dataStart;
+    const gap = flt.subarray(te, ds);
+    if (te > ds) bad.push(`${p}: .text ends at 0x${te.toString(16)}, after data_start 0x${ds.toString(16)}`);
+    if (!gap.every((x) => x === 0)) bad.push(`${p}: the gap [0x${te.toString(16)}, 0x${ds.toString(16)}) holds non-zero bytes ${gap.toString('hex')}`);
+    if (!flt.subarray(HDR, te).equals(text)) bad.push(`${p}: bytes 0x40..0x${te.toString(16)} of the .flt are not the ELF's .text`);
+  }
+  assert.deepEqual(bad, []);
 });
 
 // A newc cpio with /init (the flat binary) and /dev/console (character device 5:1), as smoke.sh packs.

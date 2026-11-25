@@ -43,7 +43,7 @@ endif
 OUTPUTS := build linux.html linux-ref.html
 
 # Not files: without this, a file named `test` or `clean` (or the kernel/ or userland/ directory) would make make skip the recipe.
-.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel dtb userland
+.PHONY: all help shell image test size clean qemu-image qemu-boot ref-boot ref-image ref-html riscv-tests node-boot kernel kernel-size dtb userland
 
 # Succeeds at any size (Milestone 4 builds "at any size"); `size` enforces the cap.
 # Not `kernel`: that build takes minutes, so it stays a separate step.
@@ -88,6 +88,11 @@ ref-html: ref-image ## Pack the reference Image and build/dts/ref.dtb into linux
 kernel: userland ## Build userland, then fetch, patch, configure and build the pinned kernel (with its initramfs) into build/kernel/Image
 	@$(RUN_K) kernel/build.sh
 
+# Reads the tree `kernel` left in the volume. Not a dependency on `kernel`: that
+# build takes minutes, and this only measures what is already there.
+kernel-size: ## Write build/kernel/breakdown.md: kernel bytes by subsystem, object, symbol and printk string (needs make kernel)
+	@$(RUN_K) kernel/breakdown.sh
+
 riscv-tests: ## Fetch, verify and build the rv32ui, rv32um and rv32ua riscv-tests into build/riscv-tests
 	@$(RUN) tools/riscv-tests.sh
 
@@ -108,8 +113,11 @@ test: riscv-tests ref-image dtb ## Run the tests (node --test)
 
 # The report's `total` is the size of linux.html, so checking the file is the
 # same as checking `cap margin` >= 0.
-size: all ## Build linux.html as `all` does, then fail if it is above 1,048,576 bytes
-	@$(RUN) sh -c 'test $$(wc -c < linux.html) -le 1048576 || { echo "make size: linux.html is over the 1,048,576 B cap" >&2; exit 1; }'
+# The size cap in bytes. 1 MiB is the project cap; CAP=524288 checks the 512 KiB stretch.
+CAP ?= 1048576
+
+size: all ## Build linux.html as `all` does, then fail if it is above CAP bytes (default 1,048,576)
+	@$(RUN) sh -c 'test $$(wc -c < linux.html) -le $(CAP) || { echo "make size: linux.html is over the $(CAP) B cap" >&2; exit 1; }'
 
 clean: ## Delete build outputs
 	@$(RUN) rm -rf $(OUTPUTS)

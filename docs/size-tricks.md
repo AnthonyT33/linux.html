@@ -199,6 +199,11 @@ Two keys in the existing handler, nothing else.
 - Measured and rejected: `--ecma 2020`, `unsafe`, `unsafe_math`, `pure_getters`, `passes=5`, `wrap_func_args=false` (0 B each); `unsafe_methods` (+20 B).
 Costs: the build needs terser and GNU gzip in the image; the packer fails loudly on any import form other than `import { a, b } from './x.js';`.
 
+### Context-mixing payload in place of xz (#77, version 3)
+- Replaces xz + a 1,948 B LZMA2 decoder with a 2,841 B CM decoder: stream 359,902 -> 298,415 B, file -61,042 B net. Cost: about 8 s decode and 42 MB of tables.
+- One model source shared by encoder and decoder (no drift); integer-exact tables; a lead byte 0x01 keeps netcheck skipping the payload comment; the unpacker runs from a 99 ms timer so a static message paints first.
+- Own JAL/AUIPC filter, bijective, with a raw fallback when it would not be.
+
 ## Habits
 
 - Write the size estimate in the spec before any code; the reviewer treats bloat as a required fix, not a trim.
@@ -226,3 +231,8 @@ Entries for the kernel, compression and packing go in [SIZE.md](SIZE.md) as they
 - One shared literal `"< >>"` for all three operators, indexed by `c - '<'`: -4 B.
 - Not smaller: always_inline on `mv`, `noreturn` on main, merging the target flag into the word flag (+4), testing operators in their own branch first (+8), the three spellings of the openat flags (identical code).
 - `#pragma GCC optimize("no-asynchronous-unwind-tables")` does nothing per function; the 152 B .eh_frame of sh stays a flatcc.sh candidate (see size-candidates.md).
+
+### Version 2: no printk (#81)
+- `CONFIG_PRINTK` off removes the message strings, the log ring, vsprintf share and the boot log: -34,143 B in the file (Image -111,520 B raw). The 8250 console still registers, so `/dev/console` and the shell work; the cost is a silent failed boot.
+- `INIT_STACK_NONE` instead of the default `INIT_STACK_ALL_ZERO` drops the stack zero-fill code: -3,201 B. Fine for a guest that runs only our own programs.
+- Removing a program from the archive can save less than its size: `dmesg` freed 512 B of archive but only 107 B in the file, because the freed bytes became alignment padding in the Image.

@@ -1,6 +1,8 @@
 // The packed page boots (issue #38): `node tools/pack.js` on the reference Image and DTB, then the script of the output
-// run in node:vm with the real DecompressionStream and no boot spy, so the unpacker, the inlined modules (now sloppy
-// classic-script code, minified with top-level mangling) and the template's glue run together to a root prompt.
+// run in node:vm with no boot spy and no Blob, Response or DecompressionStream (the page unpacks with its own context-mixing
+// decoder, spec 0058, from one timer so that the message in the <pre> can paint), so the unpacker, the inlined modules
+// (sloppy classic-script code, minified with top-level mangling) and the template's glue run together to a root prompt. The
+// stub <pre> starts with the file's static text, and once the login prompt shows, that text must be gone.
 //
 // The clock is virtual: Date.now() advances 1 ms per call plus every delay the page sleeps, and setTimeout keeps one
 // pending callback and fails on a second, as in loop-boot.test.mjs. Needs terser and build/ref/Image and
@@ -11,7 +13,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { disasm } from '../emulator/disasm.js';
-import { REF_DTB, REF_IMAGE, REPO, needsBuild, openPage, pack } from './pack-page.mjs';
+import { REF_DTB, REF_IMAGE, REPO, needsBuild, openPage, pack, staticText } from './pack-page.mjs';
 
 const GUARD_CALLBACKS = 200000;
 
@@ -35,8 +37,12 @@ needsBuild('the packed page boots the reference image to a login prompt and a ro
       }
     };
 
+    const message = staticText(readFileSync(out));
+    assert.ok(message.length > 0, 'the page has no static message');
+    assert.equal(page.pre.textContent, message, 'the stub pre does not start with the static message');
     const started = Date.now();
     await pump('login: ', 'the login prompt');
+    assert.ok(!page.pre.textContent.includes(message), `the message ${JSON.stringify(message)} is still on the page at the login prompt; ${tail()}`);
     t.diagnostic(`wall ${((Date.now() - started) / 1000).toFixed(1)} s to login`);
 
     const onkeydown = page.ctx.onkeydown;

@@ -14,7 +14,6 @@ file /init /work/build/userland/init.flt 0755 0 0
 dir /bin 0755 0 0
 file /bin/sh /work/build/userland/sh.flt 0755 0 0
 file /bin/cat /work/build/userland/cat.flt 0755 0 0
-file /bin/dmesg /work/build/userland/dmesg.flt 0755 0 0
 file /bin/ls /work/build/userland/ls.flt 0755 0 0
 file /bin/mkdir /work/build/userland/mkdir.flt 0755 0 0
 file /bin/rm /work/build/userland/rm.flt 0755 0 0

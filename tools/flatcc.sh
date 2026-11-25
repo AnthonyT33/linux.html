@@ -23,9 +23,15 @@
 #               stack in the header instead of elf2flt's 4 KiB. With no MMU an
 #               overflow runs silently into bss, and the field costs no file bytes.
 #   -ffreestanding -nostdlib -static   No libc: we bring our own _start.
+#   -fno-asynchronous-unwind-tables -fno-unwind-tables
+#               gcc emits an .eh_frame by default, which a freestanding program
+#               never reads and elf2flt keeps in the data segment. The kernel
+#               passes the same pair. Measured: linux.html 109 B smaller.
 #
 # SOURCE_DATE_EPOCH=0 makes elf2flt write a build date of 0, so two builds of
 # the same source are byte-identical (it would otherwise stamp the current time).
+# elf2flt also leaves the alignment gap before the data unwritten, so it is
+# zeroed below for the same reason.
 #
 # Add -O2/-Os etc. yourself; they come after ours, so they win. The flthdr check
 # at the end fails loudly if elf2flt ever stops producing a GOT-PIC binary.
@@ -37,7 +43,8 @@ set -eu
 
 CC="${FLATCC_CC:-riscv32-buildroot-linux-uclibc-gcc}"
 FLTHDR="${FLATCC_FLTHDR:-riscv32-buildroot-linux-uclibc-flthdr}"
-B="-ffreestanding -fPIC -mno-relax -nostdlib -static -march=rv32ima -mabi=ilp32"
+B="-ffreestanding -fPIC -mno-relax -nostdlib -static -march=rv32ima -mabi=ilp32
+ -fno-asynchronous-unwind-tables -fno-unwind-tables"
 [ "${FLATCC_ELF:-}" = 1 ] && exec "$CC" $B "$@"
 
 out=
@@ -70,6 +77,19 @@ export SOURCE_DATE_EPOCH=0
 # header from text_len before calc_reloc compares an entry with the length.
 # Header words are big-endian: data_start at byte 12, data_end 16, bss_end 20.
 set -- $(od -An -v -tu4 --endian=big -j12 -N12 "$out")
+
+# Zero the gap: elf2flt aligns the data to 0x20 but never writes the bytes
+# between the end of the code and data_start, so they hold whatever its heap
+# held and two builds differed (even the shipped sh.flt, by 2 B). The code
+# starts at address 0 and a .flt offset is the address plus the 64-byte header.
+# Measured: linux.html 35 B smaller again. A stub compiler writes no .gdb.
+if [ -f "$out.gdb" ]; then
+  te=$((0x40 + 0x$(riscv32-buildroot-linux-uclibc-readelf -SW "$out.gdb" |
+    awk '{ for (i = 1; i < NF; i++) if ($i == ".text") print $(i + 4) }')))
+  [ "$1" -le "$te" ] ||
+    dd if=/dev/zero of="$out" bs=1 seek="$te" count=$(($1 - te)) conv=notrunc status=none
+fi
+
 od -An -v -tu4 --endian=little -j"$1" -N$(($2 - $1)) "$out" | awk -v end="$(($3 - 64))" '
   { for (i = 1; i <= NF; i++) w[n++] = $i }
   END {

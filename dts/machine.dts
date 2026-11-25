@@ -9,10 +9,11 @@
 	#address-cells = <1>;
 	#size-cells = <1>;
 
-	// Read by early boot (drivers/of/fdt.c). The 8250 OF earlycon and the serial core
-	// both take the UART from stdout-path, so the command line needs no console=.
+	// Read by early boot (drivers/of/fdt.c). The OF earlycon (8250 or LiteUART) and the
+	// serial core both take the UART from stdout-path, so the command line needs no console=.
 	chosen {
-		// Bare earlycon: the console from the first line, before the 8250 driver probes.
+		// Bare earlycon. Without printk (kernel/config.fragment) it has nothing to
+		// print, so it is inert; it stays until a slice that changes the tree.
 		bootargs = "earlycon";
 		stdout-path = "/uart@10000000";
 	};
@@ -52,10 +53,11 @@
 		};
 	};
 
-	// The serial port (emulator/uart.js), bound by 8250_of and the 8250 OF earlycon.
-	// No interrupts: the driver polls it (irq 0).
+	// The serial port (emulator/uart.js), which answers both register sets. The reference
+	// kernel binds "ns16550a" (8250_of and the 8250 OF earlycon); ours has only LiteUART,
+	// so it binds "litex,liteuart". No interrupts: either driver polls it.
 	uart@10000000 {
-		compatible = "ns16550a";
+		compatible = "ns16550a", "litex,liteuart";
 		reg = <0x10000000 0x100>;
 		// The port is refused without a non-zero clock; the device ignores the divisor.
 		clock-frequency = <0x1000000>;

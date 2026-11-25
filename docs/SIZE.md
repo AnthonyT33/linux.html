@@ -71,7 +71,23 @@ Notes: the gzip step is GNU `gzip -9n`, not Node's zlib: Node bundles Chromium's
 
 | Date | Change | Bytes saved |
 | --- | --- | --- |
-| | (none yet) | |
+| 2026-11-23 | Baseline table (#59), see above | 0 |
+| 2026-11-23 | #61: the seven `RD_*` initramfs decompressors off (with their zlib, bzip2, LZMA, XZ, LZO, LZ4 and zstd libraries). linux.html 986,316 -> 910,652; Image raw 1,913,516 -> 1,807,020 (-106,496) | 75,664 |
+| 2026-11-23 | #61: `VT` off, which also drops `INPUT` (only VT selected it), serio, the PS/2 keyboard and mouse drivers, HID and the dummy console. linux.html 910,652 -> 757,574; Image raw 1,807,020 -> 1,570,756 (-236,264) | 153,078 |
+| 2026-11-23 | #61: `INPUT` off named in the fragment, so a new select cannot bring it back unnoticed. Same `.config` and Image size as the line above; linux.html 757,576 (+2: the banner's build host, see `docs/notes/m7.md`) | 0 |
+| 2026-11-23 | #61: `UNIX98_PTYS` and `LEGACY_PTYS` off (pty driver and devpts). linux.html 757,576 -> 752,216; Image raw 1,570,756 -> 1,562,496 (-8,260) | 5,360 |
+| 2026-11-23 | #61: `BINFMT_ELF_FDPIC` off (and `ELFCORE` with it). linux.html 752,216 -> 747,592; Image raw 1,562,496 -> 1,562,432 (-64; non-zero bytes -4,211, the rest became alignment padding) | 4,624 |
+| 2026-11-23 | #61: `RISCV_EFFICIENT_UNALIGNED_ACCESS` instead of the default `RISCV_PROBE_UNALIGNED_ACCESS` (no misaligned-access trap emulation or boot-time probe; no `-mstrict-align`). linux.html 747,592 -> 745,227; Image raw 1,562,432 -> 1,554,240 (-8,192) | 2,365 |
+| 2026-11-23 | #61: `LOG_BUF_SHIFT=12` (printk ring 4 KiB instead of 128 KiB; its zero-filled record arrays shrink). linux.html 745,227 -> 743,484; Image raw 1,554,240 -> 1,157,440 (-396,800) | 1,743 |
+| 2026-11-23 | #61: `INITRAMFS_PRESERVE_MTIME` off (unpacked files no longer take the archive's mtime, which is 0 anyway). Measured with a fixed container hostname, so no build-host noise: linux.html 743,483 -> 743,166; Image raw unchanged at 1,157,440 (non-zero bytes -522); archive byte-identical | 317 |
+| 2026-11-23 | #64 (spec 0055): the payload is raw xz (RISC-V filter, LZMA2 lc0 lp2 pb2) decoded by our own 1,948 B `web/lzma.js`, in place of gzip and `DecompressionStream`. linux.html 743,460 -> 539,460 (xz 397,307 B; base64 529,743 B) | 204,000 |
+| 2026-11-23 | #65 (spec 0056): payload as bytes in a windows-1252 page (`<meta charset=l1>`), not base64. Escapes cost 3,145 B (0.79%); the decoder is 192 B. linux.html 539,460 -> 410,297. **Under 524,288 (512 KiB) by 113,991 B**; `make size CAP=524288` passes | 129,163 |
+| 2026-11-23 | #81 (spec 0057), version 2: `PRINTK` off, `LOG_BUF_SHIFT` with it (no boot log, message strings, log ring or `syslog`). Fixed container hostname; the banner is gone, so no build-host noise. linux.html 410,042 -> 375,899; Image raw 1,157,440 -> 1,045,920 (-111,520) | 34,143 |
+| 2026-11-23 | #81 (spec 0057): `/bin/dmesg` removed (nothing left for it to read). Archive 6,144 -> 5,632 B; the Image stays 1,045,920 B raw (alignment padding takes the freed bytes). linux.html 375,899 -> 375,792 | 107 |
+| 2026-11-23 | #81 (spec 0057): `INIT_STACK_NONE` instead of the default `INIT_STACK_ALL_ZERO` (no zeroing of stack variables at function entry; no MMU, so it protected nothing). linux.html 375,792 -> 372,591; Image raw 1,045,920 -> 1,037,728 (-8,192). **Under 393,216 (384 KiB) by 20,625 B**; `make size CAP=393216` passes | 3,201 |
+| 2026-11-24 | #77 (spec 0058), version 3: the payload is compressed by our own context-mixing coder (web/cm.js, 2,841 B minified; 15 hashed contexts, mixers, APM, own JAL/AUIPC filter) in place of xz + web/lzma.js (1,948 B). Stream 359,902 -> 298,415 B (-61,487); page and unpacker 5,316 B. linux.html 372,591 -> 311,549. Decode about 8 s (was well under 1 s). **Under 327,680 (320 KiB) by 16,131 B** | 61,042 |
+| 2026-11-24 | #77 follow-on (spec 0059), version 3: the console is mainline's LiteUART driver (polled) in place of the 8250 driver; `emulator/uart.js` answers the two LiteUART registers it needs (+0x08 RXEMPTY, +0x10 EV_PENDING) beside its 8250 ones (+20 B); the DTB lists both compatibles. Console is `ttyLXU0`. Image raw 1,037,728 -> 1,004,824 (-32,904); cm stream 298,415 -> 290,408; linux.html 311,549 -> 303,364. First prompt at 5,963,776 steps (was 6,029,312) | 8,185 |
+| 2026-11-25 | #77 follow-on (spec 0061), version 3: `tools/flatcc.sh` drops the unwind tables (`-fno-asynchronous-unwind-tables -fno-unwind-tables`, the pair the kernel already uses; the six packed programs 3,992 -> 3,640 B, -109 B in the file) and zeroes the gap elf2flt leaves unwritten between the end of `.text` and the data (heap residue, so builds differed run to run; -35 B more, and `linux.html` is reproducible again). linux.html 303,364 -> 303,220. Spec 0060 (Kconfig sweep, all five candidates rejected) saved nothing | 144 |
 
 Our kernel packed (#48, 2026-11-22): linux.html 984,116 B (image 1,913,772; gzip 732,195; dtb 1,088), 64,460 B under the cap.
 
@@ -84,3 +100,35 @@ Shell packed (#54, 2026-11-23): linux.html 985,344 B (+552 B vs #53; sh.flt 1,45
 Tools packed (#55, 2026-11-23): linux.html 985,996 B (+652 B vs #54), 62,580 B under the cap. Per binary: cat 440, dmesg 384, ls 504, mkdir 344, rm 344, sh 1,452, init 368 (hello 304, not packed). Packed programs 3,836 B of the 61,440 B budget.
 
 Pipes and redirection packed (#56, 2026-11-23): linux.html 986,318 B (+322 vs #55; sh.flt 1,992 B, +540), 62,258 B under the cap. Per binary: sh 1,992, cat 440, dmesg 384, ls 504, mkdir 344, rm 344, init 368. Packed programs 4,376 B of 61,440 B.
+
+## Milestone 7 baseline (#59, 2026-11-23)
+
+`make size` prints this table after the report lines (method in `tools/README.md`: each part is charged what the compressed stream would lose without it; budgets are informative, only the cap fails the build). Kernel built from 6.18.64 with our config and the initramfs of #56.
+
+| Component | Raw | Compressed alone | In file | Budget | Margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| kernel | 1907372 | 731642 | 975523 | 778240 | -197283 |
+| user programs | 6144 | 2210 | 2439 | 61440 | 59001 |
+| dtb | 1088 | 467 | 501 | 2048 | 1547 |
+| emulator | 4134 | 2152 | 4134 | 12288 | 8154 |
+| inspector | 1317 | 871 | 1317 | 16384 | 15067 |
+| page and unpacker | 2405 | - | 2405 | 10240 | 7835 |
+| total | - | - | 986319 | 1048576 | 62257 |
+
+The user-programs row exists only when `initramfs.cpio` sits beside the Image and its bytes occur inside it; otherwise the row is `-` and the kernel row covers the whole Image (reference kernel, test kernels). The kernel is 197,283 B over its budget (778,240 B). The cap is met because the 164 KiB reserve (167,936 B) and about 91,604 B of unused budget for the emulator, inspector, page and programs absorb it (167,936 + 91,604 - 197,283 = 62,257, the cap margin). The total is 1 B above the #56 figure (986,318) because the Image was rebuilt; `pack.js` gives identical bytes from the same Image. Cutting the kernel is the rest of Milestone 7.
+
+## After the kernel option cuts (#61, 2026-11-23)
+
+`make size` on the final fragment (seven cuts, change log above; details in `docs/notes/m7.md`, "#61"). Image raw 1,157,440 B.
+
+| Component | Raw | Compressed alone | In file | Budget | Margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| kernel | 1151296 | 548716 | 731622 | 778240 | 46618 |
+| user programs | 6144 | 2210 | 3404 | 61440 | 58036 |
+| dtb | 1088 | 467 | 604 | 2048 | 1444 |
+| emulator | 4134 | 2152 | 4134 | 12288 | 8154 |
+| inspector | 1317 | 871 | 1317 | 16384 | 15067 |
+| page and unpacker | 2405 | - | 2405 | 10240 | 7835 |
+| total | - | - | 743486 | 1048576 | 305090 |
+
+`linux.html` 743,486 B (242,830 B less than #61's baseline, a rebuild of the #60 tree at 986,316 B; 242,833 B less than the 986,319 B of the #59 table above), 305,090 B under the cap and 256,514 B under 1,000,000. The kernel is now 46,618 B under its budget instead of over: 197,281 B over in #61's baseline rebuild (kernel row 975,521 B), 197,283 B in the #59 table (975,523 B). The two are builds of the same config and differ by a few bytes, like any two builds (the banner's build host, `docs/notes/m7.md`). The programs' and the DTB's in-file figures rose (2,440 to 3,404 and 499 to 604) although their bytes did not change: each is charged what the stream loses without it, and that depends on the rest of the stream, which changed (not investigated further).

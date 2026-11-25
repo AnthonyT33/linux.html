@@ -6,10 +6,15 @@
 
 import { readFileSync } from 'node:fs';
 
-// The payload: a quoted run of 1,000 or more base64 characters, exactly what
-// pack writes. It is guest data, never decoded, and the alphabet holds no
-// ':', '.', '=', '(' or quote, so removing it cannot hide a URL or attribute.
-const PAYLOAD = /"[A-Za-z0-9+/]{1000,}"/g;
+// The payload: a block comment whose first character is not TAB, LF or
+// printable ASCII, removed up to its first `*/`. Pack writes the CM stream
+// there one byte per character, so it is guest data that would give random
+// findings. Skipping it cannot hide a URL by accident: hand-written comments
+// start with a space or a letter, and pack puts the lead byte 0x01 before the
+// stream, so the comment always starts with a non-printable byte whatever the
+// stream holds. Do not drop the lead byte: without it the first stream byte
+// could be printable and the payload would be scanned.
+const PAYLOAD = /\/\*[^\t\n -~][^]*?\*\//g;
 
 // The rest of a URL or value, so a finding shows the whole address.
 const REST = String.raw`[^\s"'\`<>)]*`;
@@ -29,7 +34,7 @@ const RULES = [
 ].map(([id, source, flags]) => [id, new RegExp(source, flags + 'g')]);
 
 export const netcheck = (text) => {
-  const plain = text.replace(PAYLOAD, '""');
+  const plain = text.replace(PAYLOAD, '');
   return RULES.flatMap(([id, re]) => [...plain.matchAll(re)].map((m) => `${id} ${m[0]}`));
 };
 
@@ -40,7 +45,9 @@ if (import.meta.main) {
     process.exit(2);
   }
   for (const file of files) {
-    for (const f of netcheck(readFileSync(file, 'utf8'))) {
+    // latin1: one character per byte, as pack builds the page. The rules
+    // match ASCII only, so this finds what a UTF-8 read would.
+    for (const f of netcheck(readFileSync(file, 'latin1'))) {
       console.error(`${file}: ${f}`);
       process.exitCode = 1;
     }

@@ -1,27 +1,53 @@
-// The stage-1 unpacker: the last statement of the page's one classic script,
-// inlined and minified by tools/pack.js. At load it decodes the payload and
-// calls boot(image, dtb) once, with two Uint8Arrays. No DOM, no fetch.
+// The unpacker: the last statement of the page's one classic script,
+// inlined and minified by tools/pack.js. At load it schedules the decode,
+// which calls boot(image, dtb) once, with two Uint8Arrays. No DOM, no fetch.
 //
-// Contract with pack.js. PAYLOAD and SPLIT are placeholders, not variables:
-// after minification pack replaces PAYLOAD with the payload as a string
-// literal and every SPLIT with the DTB's length as a decimal literal. Being
-// undeclared globals, the minifier keeps their names as written.
-//   payload = base64(gzip(DTB then image)), one gzip member, padding dropped
-//   (atob accepts it either way)
+// Contract with pack.js. PAYLOAD, SPLIT, LENGTH and FILTER are
+// placeholders, not variables: after minification pack replaces every
+// SPLIT with the DTB's length, LENGTH with the DTB's plus the image's, and
+// FILTER with 0 or 1 (did the encoder apply the RISC-V filter), each as a
+// decimal literal, then PAYLOAD with the arrow function
+//   _=>/*B*/"T"
+// where X = the CM stream of DTB then image (tools/cm-encode.js), B is the
+// byte 0x01, then X one byte per character with CR, `*`, and `/` or `!`
+// after `<` written as `*` then the byte + 0x40 (`*M`, `*j`, `*o`, `*a`),
+// and T is the 33 raw bytes 0x00, then 0x80 to 0x9F. Being undeclared
+// globals, the minifier keeps the placeholders' names as written.
 //
 // Why this shape:
-// - The payload is a string literal in the script: 2 quote bytes, no DOM
-//   read, and the base64 alphabet holds no quote, backslash or `<`, so it
-//   can neither end the string nor the script.
+// - The page is windows-1252 (web/template.html), so each byte of the file
+//   is one character. Every byte decodes to its own code point except NUL,
+//   which the HTML parser turns into U+FFFD, and 27 of 0x80-0x9F, which
+//   become typographic code points. T, written as raw bytes, is decoded the
+//   same way, so the character at index j of T is byte j && j + 127.
+// - B sits in a comment, so only `*/` (no raw `*`) could end it. The HTML
+//   parser still sees it: CR would become LF, `</` could end the script and
+//   `<!` could start `<!--`, which stops `</script>` from ending it. Those
+//   are what is escaped, at 2/256 of X.
+// - The lead byte 0x01: tools/netcheck.js skips a comment only when its
+//   first character is not printable, and X[0] can be any byte.
+// - The function's source text (ES2019: exactly as written) gives B back:
+//   it starts `_=>/*` and the lead byte (6) and ends `*/"`, T and `"` (37).
+//   Calling it gives T, so one placeholder carries both. It is called per
+//   character because that costs fewer bytes than a variable, and the
+//   mapping is still fast.
+// - match pairs each `*` with its code, so one map handles escapes and plain
+//   characters. T has no `*`, so an escape pair is never found in it (j is
+//   -1). Then charCodeAt(1) is NaN for a plain character, and an escape never
+//   decodes to 0, so `||` falls through exactly for plain ones. The s flag
+//   lets . match LF.
 // - DTB first, so the split is the DTB length: 4 digits for the 1,536-B
 //   reference tree, where the image length would need 7. machine() places
 //   both parts in RAM itself, so nothing else about the layout is stored.
-// - atob, not Uint8Array.fromBase64 (about 20 B less): Node 24, which runs
-//   the tests, and older browsers lack fromBase64.
-// - A Response wraps the bytes (shorter than a Blob's stream()), and another
-//   reads the decompressed stream back with bytes(), already a Uint8Array.
-//   bytes() sets the browser floor: Chrome 132+, Firefox 128+, Safari 18+
-//   (DecompressionStream alone is lower); #43's matrix checks it.
+// - The decode (uncm, web/cm.js, inlined just before this) is synchronous
+//   and takes seconds, and a script's synchronous work blocks the first
+//   paint. So it runs from one timer, and the template's static message in
+//   the <pre> shows meanwhile; the first batch's show() replaces it. 99 ms,
+//   not 0: a 0 ms timer can run before the first frame.
+// - PAYLOAD is the callback's default parameter, so it is made when the
+//   timer fires (setTimeout passes no argument) and needs no variable. The
+//   arrows' parameters hold f and the result: an assignment would hit the
+//   page globals t or p (pack.js, "Reserved names").
 // - slice copies where subarray would not, but is 3 B shorter at each use.
-new Response(new Response(Uint8Array.from(atob(PAYLOAD), c => c.charCodeAt())).body.pipeThrough(new DecompressionStream('gzip')))
-  .bytes().then(p => boot(p.slice(SPLIT), p.slice(0, SPLIT)))
+setTimeout((f = PAYLOAD) => (p => boot(p.slice(SPLIT), p.slice(0, SPLIT)))(uncm(Uint8Array.from((f + '').slice(6, -37).match(/\*?./gs),
+  (c, i, j = f().indexOf(c)) => ~j ? j && j + 127 : c.charCodeAt(1) - 64 || c.charCodeAt()), LENGTH, FILTER)), 99)
