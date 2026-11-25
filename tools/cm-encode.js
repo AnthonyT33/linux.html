@@ -1,6 +1,6 @@
 // The CM encoder: the packer's side of web/cm.js. Node only, never shipped.
 // It lives in tools/ because it is build tooling that produces what ships
-// (scripts/ is agent tooling, stripped before the repo goes public). The
+// (only tools/ ships). The
 // model is imported from web/cm.js, not copied: encoder and decoder must
 // predict every bit the same, and a second copy could drift silently.
 //

@@ -1,6 +1,8 @@
 # Linux.html
 
-A real Linux kernel running in one HTML file, under 1 MiB (1,048,576 bytes), in a browser tab. No network, no install, no server: open the file from disk.
+A real Linux kernel running in one HTML file, in a browser tab. No network, no install, no server: open the file from disk.
+
+**The file is [`linux.html`](linux.html) in this folder (303,220 B, about 303 KB). Download it, open it in a browser, wait about 8 seconds, and type at the `# ` prompt.** [Try it](#try-it) walks through a few things to type. Earlier, larger builds are in [`versions/`](versions/).
 
 The file holds four things: a RISC-V CPU emulator written from scratch in JavaScript, a stripped-down Linux kernel built from kernel.org source, a tiny set of our own user programs, and a terminal page with an inspector that can pause the machine and show its registers, memory and boot stages. Almost all of the byte budget goes to the kernel, so most of the work is deciding what Linux can live without.
 
@@ -8,7 +10,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 ## Status
 
-Milestone 7 of 8 ("size work") has met its done-when, the 512 KiB stretch goal (#76) and, in version 2, 384 KiB (#81), and is waiting for owner review; milestone 6 is done and merged.
+Milestones 1 to 7 are done and merged: the page boots our own kernel to our own shell, at 303,220 B (version 3). Milestone 8 (publish) is in progress.
 
 | Milestone | State |
 |---|---|
@@ -17,24 +19,121 @@ Milestone 7 of 8 ("size work") has met its done-when, the 512 KiB stretch goal (
 | 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
 | 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
 | 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done |
-| 6. Our own `init` and shell | built, awaiting review (init, shell, tools, pipes and redirection) |
-| 7. Size work to fit and shrink | done-when met; 512 KiB stretch met (version 1, 410 KB); 384 KiB met (version 2, 373 KB); lever issues #62, #63, #66, #67 remain |
-| 8. Publish | not started |
+| 6. Our own `init` and shell | done (init, shell, tools, pipes and redirection) |
+| 7. Size work to fit and shrink | done: 410 KB (version 1), 373 KB (version 2), 303 KB (version 3); lever issues #62, #63, #66, #67 remain open |
+| 8. Publish | in progress: `linux.html` and `versions/` in the repo, this README |
 
 What works today:
 
 - **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node.
 - **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`. `/bin` also holds our own tools (#55): `ls`, `cat`, `mkdir` and `rm`, with no options. The shell also runs pipelines (`a | b | c`) and redirections (`< file`, `> file`, `>> file`), builtins included (#56).
 - **Our kernel prints nothing** (version 2, `PRINTK=n`, #81). There is no boot log and no `dmesg` (typing it gives `dmesg: not found`): the first thing on the console is the shell's `# `, at about 6.0 million instructions. The boot timeline in the inspector stays `-` for all four stages, because its markers are kernel and `login:` lines; it still works on `linux-ref.html`.
-- The packed page is about 303 KB with our kernel (303,220 B), which fits the cap with about 745 KB to spare and 320 KiB (327,680 B) with about 24 KB. It has not yet been run from disk in Chrome, Firefox and Safari by a person (the browser checks are `docs/notes/m4-browser-checks.md`).
+- The packed page is about 303 KB with our kernel (303,220 B), which fits the cap with about 745 KB to spare and 320 KiB (327,680 B) with about 24 KB. It has been booted in a phone browser by the owner; the desktop Chrome, Firefox and Safari runs are still to be recorded (the checklist is `docs/notes/m4-browser-checks.md`).
 
 ## Versions
+
+Every version's finished page is in [`versions/`](versions/), so you can open any of them without building anything. `linux.html` in the repo root is the same file as `versions/linux-v3c-303220.html`.
+
+| File | Bytes | What changed |
+|---|---|---|
+| [`versions/linux-v1-410297.html`](versions/linux-v1-410297.html) | 410,297 | version 1: the kernel prints its boot log, `dmesg` works |
+| [`versions/linux-v2-372591.html`](versions/linux-v2-372591.html) | 372,591 | version 2: no kernel printing, no `dmesg` |
+| [`versions/linux-v3-311549.html`](versions/linux-v3-311549.html) | 311,549 | version 3: our own context-mixing packer |
+| [`versions/linux-v3b-303364.html`](versions/linux-v3b-303364.html) | 303,364 | version 3b: LiteUART console |
+| [`versions/linux-v3c-303220.html`](versions/linux-v3c-303220.html) | 303,220 | version 3c: smaller flat programs. **This is `linux.html`.** |
+
+The notes below say what each version is and how to rebuild it.
 
 - **Version 1**, tag `v1-410k`: 410,042 B. The kernel prints its boot log on the console, and `/bin/dmesg` reads it back. It is frozen and gets no fixes. To rebuild it: `git checkout v1-410k`, then `make kernel` and `make` (or `make size`). Switching between the tag and the current branch recompiles most of the kernel, because `PRINTK` touches nearly every object.
 - **Version 2**, tag `v2-372k`: 372,591 B, for the 384 KiB goal (#81). The kernel is built with `PRINTK=n` and `INIT_STACK_NONE=y`, and `dmesg` is gone. Nothing is printed before the first `# `, at about 6.0 million instructions, and a failed boot leaves the console blank: the inspector (F8, F9) shows where the CPU is. The payload is xz (RISC-V BCJ, then LZMA2). To rebuild it: `git checkout v2-372k`, then `make kernel` and `make`.
 - **Version 3**, the current branch: about 303.2 KB (303,220 B), for the 320 KiB goal (#77). Version 2's kernel with the payload in our own context-mixing format over our own RISC-V filter (a decode of seconds instead of under one), and the serial console switched from the 8250 driver to the much smaller LiteUART driver (spec 0059; the console is `ttyLXU0`, and the emulator answers both register sets).
 
 There is no make variable to switch between them: the tags are the only way to build versions 1 and 2.
+
+## Try it
+
+You need only a browser; nothing is built or installed.
+
+1. **Get the file.** Clone this repo, or download [`linux.html`](linux.html) alone (on GitHub, open it and choose "Download raw file").
+2. **Open it from disk**: double-click it, or drag it onto a browser window (a current desktop browser). Do not serve it from a web server that adds `charset=utf-8` (see below).
+3. **Wait about 8 seconds.** The page says `Unpacking...` while it decompresses the kernel, then boots it. The first thing the machine prints is the prompt `# `.
+4. **Click the page and type.** There is no login. The machine is only in memory, so a reload starts you over with nothing saved.
+
+Below, lines starting with `# ` are what you type after the prompt (do not type the `# `); the other lines are what the machine prints back.
+
+### Example 1: the shell and the file system
+
+```
+# echo hello world
+hello world
+# pwd
+/
+# ls /
+tmp
+proc
+bin
+init
+dev
+# ls /bin
+rm
+mkdir
+ls
+cat
+sh
+```
+
+`/init` is the program the kernel started; `/bin` holds the whole set of programs, all written for this project. `ls` prints in the kernel's order, not alphabetical.
+
+### Example 2: make, write, read and delete files
+
+```
+# echo hi > /tmp/greeting
+# cat /tmp/greeting
+hi
+# mkdir /tmp/d
+# echo a > /tmp/d/a
+# echo b >> /tmp/d/a
+# cat /tmp/d/a
+a
+b
+# ls /tmp/d
+a
+# rm /tmp/d/a
+# ls /tmp/d
+# cd /tmp
+# pwd
+/tmp
+```
+
+`>` writes a file (replacing it), `>>` adds to the end. `/tmp` lives in memory and is empty again after a reload.
+
+### Example 3: pipes and error messages
+
+```
+# echo one two three | cat
+one two three
+# ls /bin | cat
+rm
+mkdir
+ls
+cat
+sh
+# cat /nope
+/nope: failed
+[exit 1]
+# nosuch
+nosuch: not found
+```
+
+A pipe (`|`) feeds one program's output to the next one's input. The shell reports a program that failed (`[exit 1]`) and a name it cannot find. There is no `dmesg`: this kernel is built to print nothing.
+
+### Example 4: pause the machine and look inside
+
+1. Press **F8**. The machine stops, and a panel shows the CPU registers, the boot stages, a memory map and a hex view of memory.
+2. Press **F9** a few times. Each press runs exactly one RISC-V instruction, and the registers change (`pc` is the address of the next instruction).
+3. Press **F8** again to carry on; the prompt works as before.
+
+On a Mac laptop hold Fn for F8 and F9. The panel and its memory window keys are described in `web/README.md`.
 
 ## How to use it
 
@@ -120,4 +219,4 @@ Today:
 
 ## Licence and sources
 
-Our code is MIT-licensed. The Linux kernel is GPL-2.0; the exact version (6.18.64), its checksum, our config and any patches are in `kernel/`, which is the source offer for the build. The reference image used in the early milestones is a third-party prebuilt kernel pinned by checksum in `tools/ref/`. A `LICENSE` file has not been added yet.
+Our code is MIT-licensed (see `LICENSE`). The Linux kernel is GPL-2.0; the exact version (6.18.64), its checksum, our config and any patches are in `kernel/`, which is the source offer for the build. The reference image used in the early milestones is a third-party prebuilt kernel pinned by checksum in `tools/ref/`.

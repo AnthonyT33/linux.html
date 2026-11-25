@@ -6,7 +6,6 @@
 kernel/.cache/
 # build outputs (make clean removes these) and downloaded kernel source
 build/
-linux.html
 linux-ref.html
 kernel/linux-*/
 # an npm ci of tools/terser outside the container
