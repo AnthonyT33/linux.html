@@ -91,7 +91,7 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - 32-bit word rows or a different window size: no clear gain over 16 bytes per row with ASCII.
 
 ## Declined in #42 (boot timeline)
-- CPU-event markers (a hook on the first instruction, the first trap, the first userland pc): more bytes and touches the emulator; text markers already pass through the page.
+- CPU-event markers (a hook on the first instruction, the first trap, the first userland pc): more bytes and touches the emulator; text markers already pass through the page. Taken in #93 (spec 0063): the page sets the existing `cpu.t` hook and records init at the first ECALL from U-mode (+41 B), and the search became unordered (-2 B); the emulator is unchanged.
 - Wall-clock times next to counts: a clock read per stage and a format; counts are exact and repeatable.
 - First-instruction and rootfs-mounted stages: no reliable text marker; first instruction is always count 0.
 - Unordered search: would let the userland stages work without boot messages, but `# ` could then be recorded before `login:` and the search also never ends when a stage is missing (the ordered form does not end either).
@@ -105,7 +105,7 @@ Status after #61 (measured figures in `docs/notes/m7.md`, "#61"):
 - DONE in #61: `VT` off (with `INPUT`, serio, PS/2, HID), all seven `RD_*` off (with `XZ_DEC` and the other decompressors), `LOG_BUF_SHIFT=12`, legacy and Unix98 PTYs off. Also `BINFMT_ELF_FDPIC` off, `RISCV_EFFICIENT_UNALIGNED_ACCESS` and `INITRAMFS_PRESERVE_MTIME` off (from #60's list).
 - REJECTED in #61: `SERIAL_8250_16550A_VARIANTS=n` (+11 B: the probe code stays compiled because of the run-time `UPF_FULL_PROBE` test) and `SERIAL_8250_NR_UARTS=1` (+36 B: it sizes only a bss array).
 - DONE in #81 (version 2): `PRINTK` off (-34,143 B), `INIT_STACK_NONE` (-3,201 B), `dmesg` removed (-107 B). See `docs/notes/m7.md`.
-- Open after #81: the page boot timeline code (about 130 B) can never find a stage on our kernel (first thing to cut if bytes are short); earlycon `bootargs` in the DTB (D4) is now dead text; the 8250 console and tty layer are the next big lever (#78, #79).
+- Open after #81: the page boot timeline code (about 130 B) is the first thing to cut if bytes are short (since #93 it does find two stages on our kernel, init and the shell prompt); earlycon `bootargs` in the DTB (D4) is now dead text; the 8250 console and tty layer are the next big lever (#78, #79).
 
 ## Found in #52 (for Milestone 7)
 - DONE in #61 (linux.html -75,664 B). All seven RD_* decompressors (and XZ_DEC) are unneeded now that the initramfs is uncompressed. Measured, not committed: raw Image 1,913,772 -> 1,799,084 (-114,688 B), gzip 731,859 -> 675,070 (-56,789 B).
