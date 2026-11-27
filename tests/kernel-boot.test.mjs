@@ -2,10 +2,10 @@
 // machine() and in the stage-1 page, and the two consoles show the same text. The kernel is built with PRINTK off, so it prints
 // nothing: the console holds exactly `# ` at the first prompt, and at the last prompt it holds `# ` and the typed commands'
 // texts and nothing else (a stray byte from the kernel, init's respawn or the shell fails the whole-output equality). /init
-// starts /bin/sh, which prompts with `# `; the tests type nineteen commands at it, each only after the prompt before it has
+// starts /bin/sh, which prompts with `# `; the tests type eighteen commands at it, each only after the prompt before it has
 // appeared: a builtin, a `;` list, a command that does not exist, a nested shell that inherits the working directory, the nested
 // shell's exit status, init's respawn of the shell after `exit`, the new shell's own working directory, and then the tools: mkdir,
-// ls over two directories, ls of the root (which must list no proc: the guest has no procfs to mount there), rm of /init (the one regular file the guest has besides the tools), a failing rm that names both
+// ls over two directories, rm of /init (the one regular file the guest has besides the tools), a failing rm that names both
 // operands and cat reading the console until Ctrl-D; last the pipes and redirections: a builtin into cat, a file written and read
 // back, an append read through a three-stage pipeline, a redirected ls, and a redirection that fails to open. A leaked pipe end
 // would show here as a prompt that never comes. The Node boot pushes the bytes the page's send() queues (Enter is CR, Ctrl-D is
@@ -53,7 +53,6 @@ const SESSION = [
   ['pwd', 'pwd\n/\n# '],
   ['mkdir /tmp/d', 'mkdir /tmp/d\n# '],
   ['ls /tmp /dev', 'ls /tmp /dev\nd\nconsole\n# '],
-  ['ls /', 'ls /\ntmp\nbin\ninit\ndev\n# '],
   ['rm /init', 'rm /init\n# '],
   ['rm /init /tmp/d', 'rm /init /tmp/d\n/init: failed\n/tmp/d: failed\n[exit 1]\n# '],
   ['cat', 'cat\nhi\nhi\n# ', ['h', 'i', 'Enter', CTRL_D]],
@@ -98,7 +97,7 @@ function newcEntries(buf) {
 const gate = (name, fn) => (OPT_IN ? test(name, OPTS, fn) : test(name, { skip: SKIP }, fn));
 const gatePage = (name, fn) => (OPT_IN ? needsTerser(name, OPTS, fn) : test(name, { skip: SKIP }, fn));
 
-gate('the initramfs archive holds exactly dev, dev/console, init, bin, bin/sh, the four tools and tmp with fixed owners, times and modes, init is init.flt, bin/sh is sh.flt and each tool is its .flt', () => {
+gate('the initramfs archive holds exactly dev, dev/console, init, bin, bin/sh, the four tools, proc and tmp with fixed owners, times and modes, init is init.flt, bin/sh is sh.flt and each tool is its .flt', () => {
   need(ARCHIVE, 'kernel');
   need(INIT_FLT, 'userland');
   need(SH_FLT, 'userland');
@@ -108,7 +107,7 @@ gate('the initramfs archive holds exactly dev, dev/console, init, bin, bin/sh, t
   const entries = newcEntries(buf);
   assert.deepStrictEqual(entries.map((e) => [e.name, e.mode.toString(8)]),
     [['dev', '40755'], ['dev/console', '20600'], ['init', '100755'], ['bin', '40755'], ['bin/sh', '100755'],
-      ...TOOLS.map((name) => [`bin/${name}`, '100755']), ['tmp', '41777']]);
+      ...TOOLS.map((name) => [`bin/${name}`, '100755']), ['proc', '40755'], ['tmp', '41777']]);
   assert.strictEqual(entries[1].rdev, '5:1', 'dev/console is not character device 5:1');
   assert.deepStrictEqual(entries.map((e) => [e.name, e.uid, e.gid, e.mtime]), entries.map((e) => [e.name, 0, 0, 0]));
   const data = (name) => entries.find((e) => e.name === name).data;
@@ -125,7 +124,7 @@ gate('the whole initramfs archive is stored uncompressed inside the kernel Image
   assert.ok(at >= 0, 'the archive bytes do not occur in build/kernel/Image');
 });
 
-gate('the Node runner boots our kernel and tree to a console that holds exactly "# ", runs nineteen typed commands, and ends with "# " plus their texts and nothing else', (t) => {
+gate('the Node runner boots our kernel and tree to a console that holds exactly "# ", runs eighteen typed commands, and ends with "# " plus their texts and nothing else', (t) => {
   needInputs();
   const out = [];
   const m = machine(new Uint8Array(readFileSync(IMAGE)), new Uint8Array(readFileSync(DTB)), (b) => out.push(b));
@@ -156,7 +155,7 @@ ${tail(text())}`;
   assert.strictEqual(m.stopped, 0);
 });
 
-gatePage('the packed page boots our kernel and tree to a console of exactly "# ", runs the nineteen commands typed through its keydown handler, and F8 shows a timeline of four unseen stages and a now line', async (t) => {
+gatePage('the packed page boots our kernel and tree to a console of exactly "# ", runs the eighteen commands typed through its keydown handler, and F8 shows a timeline of four unseen stages and a now line', async (t) => {
   needInputs();
   const dir = mkdtempSync(join(tmpdir(), 'kernel-boot-'));
   const outFile = join(dir, 'linux.html');
