@@ -124,7 +124,7 @@ Before editing, grep for the stale sentences (`stays \`-\``, `four \`-\``, `none
 - **Cut first:** the guard (iii), then the hook (ii).
 
 ## Results (measured 2026-11-27, implementer)
-**Kept.** The cost is +39 B in `linux.html` (303,220 to 303,259 B), all in the page row, within K's 60 B. Code commits `a823b25` (search) and `99580e6` (hook).
+**Kept.** The cost is +36 B in `linux.html` (303,220 to 303,256 B), all in the page row, within K's 60 B. Code commits on `m8`: `cde7dd2` (search), `8d37b78` (hook), then review round 1's `ba68f88` (show(b) as map's thisArg, -2 B) and `84e189d` (`|` for the hook's first `||`, -1 B).
 
 ### C1 record
 `make kernel` once in the container, then `make` for each template; the Image and the archive are the same for all of them.
@@ -135,11 +135,14 @@ Before editing, grep for the stale sentences (`stays \`-\``, `four \`-\``, `none
 | (1) unordered search alone | 303,218 | 5,314 | `fa380f78510b7929...` |
 | (2) final: search and hook | 303,259 | 5,355 | `e8962e9c2a7389f1...` |
 | (3) second full build of (2) | 303,259 | 5,355 | `e8962e9c2a7389f1...` (identical) |
+| (4) review: show(b) as map's thisArg | 303,257 | 5,353 | `7b28eed2e0f07f42...` |
+| (5) final: (4) and `\|` in the hook | 303,256 | 5,352 | `e40684cf60e70530...` |
+| (6) second full build of (5) | 303,256 | 5,352 | `e40684cf60e70530...` (identical) |
 
-- Per part: the search -2 B ((1) minus M0: the `j=0` slot goes, `K.map` with `??=` replaces the ordered loop); the hook +41 B ((2) minus (1)). The hook is set inside `loop()`'s first argument, `(m.cpu.t=...,m)`, which is evaluated before `loop()` runs the first batch. A first form kept it in a spare `boot` parameter `j`, which terser wraps in parentheses: 303,261 B (+43 B for the hook), 2 B more, so it was dropped.
-- Minified hook: `(l.cpu.t=t=>8^t||l[0]||(l[1]??=l.steps),l)`; minified search: `show(t),I.map((t,r)=>l[r]??=p.textContent.match(t)&&l.steps)`.
-- K(a): +39 B, at most 60. K(d): both builds of (2) give sha256 `e8962e9c2a7389f126222ac9539f1c380d67cf7e91bea4cb9d1b3e1d42406f78`. `make size` exit 0.
-- K(b), K(c): `KERNEL_BOOT=1 node --test tests/kernel-boot.test.mjs` 5 of 5 (KP included). First prompt 5,963,776 steps (M0's), last prompt 11,010,048.
+- Per part: the search -2 B ((1) minus M0: the `j=0` slot goes, `K.map` with `??=` replaces the ordered loop); the hook +41 B ((2) minus (1)). Review round 1 took 3 B more: the loop callback passes `show(b)` as `map`'s thisArg, so it loses its braces (-2 B, (4) minus (2)), and the hook's stage-0 test is `c^8|m[0]` (-1 B, (5) minus (4)). Final: search -4 B, hook +40 B. The hook is set inside `loop()`'s first argument, `(m.cpu.t=...,m)`, which is evaluated before `loop()` runs the first batch. A first form kept it in a spare `boot` parameter `j`, which terser wraps in parentheses: 303,261 B (+43 B for the hook), 2 B more, so it was dropped.
+- Minified hook: `(l.cpu.t=t=>8^t|l[0]||(l[1]??=l.steps),l)`; minified callback: `t=>I.map((t,r)=>l[r]??=p.textContent.match(t)&&l.steps,show(t))`.
+- K(a): +36 B, at most 60. K(d): both builds of (5) give sha256 `e40684cf60e705304dd802e9345165cd6dab368880ccbcfd0bcdbe64afebe912`. `make size` exit 0.
+- K(b), K(c): `KERNEL_BOOT=1 node --test tests/kernel-boot.test.mjs` 5 of 5 (KP included), for (2) and again for (5) in the container. First prompt 5,963,776 steps (M0's), last prompt 11,010,048.
 
 ### E1 (implementer's part)
 - Host: `node --test tests/template.test.mjs tests/pack-boot.test.mjs` 41 tests, 40 pass, 0 fail, 1 skip (pack-boot needs terser, so it skips on a host).
