@@ -122,3 +122,27 @@ Before editing, grep for the stale sentences (`stays \`-\``, `four \`-\``, `none
 - **Emulator:** 0 of 12,288 B (0%). The inspector row (disasm) is unchanged. **Runtime:** first prompt unchanged; one comparison per trap; two searches per output batch on our kernel (A2).
 - **OQ8, if C1 measures more than 60 B (owner decides):** (i) keep both stages; (ii) ship (c) alone, shell only, about 0 B, with init `-`; (iii) drop the guard (-6 B), so `linux-ref.html`'s `init process` count may move earlier by up to one batch; (iv) drop the timeline entirely (about 130 B saved, spec 0057 D3). The default recommendation is (i) up to 60 B.
 - **Cut first:** the guard (iii), then the hook (ii).
+
+## Results (measured 2026-11-27, implementer)
+**Kept.** The cost is +39 B in `linux.html` (303,220 to 303,259 B), all in the page row, within K's 60 B. Code commits `a823b25` (search) and `99580e6` (hook).
+
+### C1 record
+`make kernel` once in the container, then `make` for each template; the Image and the archive are the same for all of them.
+
+| Build | `linux.html` | page and unpacker | sha256 |
+| --- | ---: | ---: | --- |
+| M0 (base, `2fcafce`) | 303,220 | 5,316 | `65da42d1c260a9bb...` (spec 0061's) |
+| (1) unordered search alone | 303,218 | 5,314 | `fa380f78510b7929...` |
+| (2) final: search and hook | 303,259 | 5,355 | `e8962e9c2a7389f1...` |
+| (3) second full build of (2) | 303,259 | 5,355 | `e8962e9c2a7389f1...` (identical) |
+
+- Per part: the search -2 B ((1) minus M0: the `j=0` slot goes, `K.map` with `??=` replaces the ordered loop); the hook +41 B ((2) minus (1)). The hook is set inside `loop()`'s first argument, `(m.cpu.t=...,m)`, which is evaluated before `loop()` runs the first batch. A first form kept it in a spare `boot` parameter `j`, which terser wraps in parentheses: 303,261 B (+43 B for the hook), 2 B more, so it was dropped.
+- Minified hook: `(l.cpu.t=t=>8^t||l[0]||(l[1]??=l.steps),l)`; minified search: `show(t),I.map((t,r)=>l[r]??=p.textContent.match(t)&&l.steps)`.
+- K(a): +39 B, at most 60. K(d): both builds of (2) give sha256 `e8962e9c2a7389f126222ac9539f1c380d67cf7e91bea4cb9d1b3e1d42406f78`. `make size` exit 0.
+- K(b), K(c): `KERNEL_BOOT=1 node --test tests/kernel-boot.test.mjs` 5 of 5 (KP included). First prompt 5,963,776 steps (M0's), last prompt 11,010,048.
+
+### E1 (implementer's part)
+- Host: `node --test tests/template.test.mjs tests/pack-boot.test.mjs` 41 tests, 40 pass, 0 fail, 1 skip (pack-boot needs terser, so it skips on a host).
+- Container: the same two files, 41 of 41, with pack-boot's reference page test (K9b, KR) passing unedited.
+- `node tools/netcheck.js linux.html` exits 0.
+- `make test` is the orchestrator's run.
