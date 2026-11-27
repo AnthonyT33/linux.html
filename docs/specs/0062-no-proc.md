@@ -130,3 +130,7 @@ Both totals pad to 5,120 B. The file only shrinks by a block if the content fall
 - **Emulator:** 0 of 12,288 B (0%).
 - **Runtime:** the kernel unpacks one entry fewer, so the first prompt is unchanged within K(c).
 - **Cut first:** nothing is left in this scope. The next levers stay those of spec 0061 (the KCFLAGS probe, then the Goldfish TTY).
+
+## Amendment (test-writer finding, applied by the orchestrator)
+
+L3 as written is not red at HEAD: the `initramfs_listing` check is a subsequence match, so a listing with `proc` still passes. R1 therefore gains one explicit line, `need "stdout lists no proc entry (no procfs to mount there)" test -z "$(grep ' proc$' "$RT/o")"`, which is the check that goes red. The implementer needs nothing more than the `userland/initramfs.list` change.
