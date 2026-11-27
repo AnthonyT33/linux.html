@@ -223,12 +223,12 @@ mergeok() {
   case "$m" in *"|$K/config.fragment") ;; *) return 1;; esac
 }
 
-# initramfs_listing FILE: which of dev, dev/console, init, bin, bin/sh, bin/cat, bin/ls, bin/mkdir, bin/rm, proc, tmp appear as `cpio -tv` lines (ls -l shape) in that
+# initramfs_listing FILE: which of dev, dev/console, init, bin, bin/sh, bin/cat, bin/ls, bin/mkdir, bin/rm, tmp appear as `cpio -tv` lines (ls -l shape) in that
 # order, each only after the one before it; dev/console only counts when its line starts with c.
 initramfs_listing() {
   awk '
-    BEGIN { split("dev dev/console init bin bin/sh bin/cat bin/ls bin/mkdir bin/rm proc tmp", want, " ") }
-    /^[-dclbps][-rwxsStT]+ / && k < 11 {
+    BEGIN { split("dev dev/console init bin bin/sh bin/cat bin/ls bin/mkdir bin/rm tmp", want, " ") }
+    /^[-dclbps][-rwxsStT]+ / && k < 10 {
       w = want[k + 1]
       if ($0 ~ (" " w "$") && (w != "dev/console" || substr($0, 1, 1) == "c")) { got = got (k ? " " : "") w; k++ }
     }
@@ -571,7 +571,9 @@ if [ "${KERNEL_REAL_BUILD-}" = 1 ]; then
   need "config has no CONFIG_SERIAL_8250= line" test -z "$(grep '^CONFIG_SERIAL_8250=' "$RT/r/build/kernel/config")"
   need "vmlinux is ELF 32-bit" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'ELF 32-bit'"
   need "vmlinux is RISC-V" sh -c "file '$RT/kb/out/vmlinux' | grep -q 'RISC-V'"
-  need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, bin/cat, bin/ls, bin/mkdir, bin/rm, proc, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh bin/cat bin/ls bin/mkdir bin/rm proc tmp"
+  need "stdout lists dev, dev/console (a c line), init, bin, bin/sh, bin/cat, bin/ls, bin/mkdir, bin/rm, tmp, in that order" same "$(initramfs_listing "$RT/o")" "dev dev/console init bin bin/sh bin/cat bin/ls bin/mkdir bin/rm tmp"
+  # initramfs_listing skips lines that are not next in its order, so an extra proc entry would pass it.
+  need "stdout lists no proc entry (no procfs to mount there)" test -z "$(grep ' proc$' "$RT/o")"
   fin
   echo "  cold: $(tail -n 1 "$RT/o")"
   cp "$RT/r/build/kernel/Image" "$RT/Image1" 2>/dev/null
