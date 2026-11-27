@@ -134,3 +134,25 @@ Both totals pad to 5,120 B. The file only shrinks by a block if the content fall
 ## Amendment (test-writer finding, applied by the orchestrator)
 
 L3 as written is not red at HEAD: the `initramfs_listing` check is a subsequence match, so a listing with `proc` still passes. R1 therefore gains one explicit line, `need "stdout lists no proc entry (no procfs to mount there)" test -z "$(grep ' proc$' "$RT/o")"`, which is the check that goes red. The implementer needs nothing more than the `userland/initramfs.list` change.
+
+## Results (2026-11-27, measured; K(a) fails, change reverted)
+Every build is a full build (`make clean`, `make kernel`, `make size`) in `linuxhtml-tools`.
+
+| Figure | M0 (82d56bb) | With I1, build 1 | With I1, build 2 |
+| --- | ---: | ---: | ---: |
+| `linux.html` (`make size` total) | 303,220 | **303,229** | **303,229** |
+| sha256 of `linux.html` | `65da42d1...48ccd6` | `4bb35565...d3d381` | `4bb35565...d3d381` |
+| `initramfs.cpio` raw | 5,120 | 5,120 | 5,120 |
+| archive content to the end of `TRAILER!!!` | 5,068 | 4,952 | 4,952 |
+| Image raw | 1,004,824 | 1,004,824 | 1,004,824 |
+| Image non-zero bytes | 795,609 | 795,495 | 795,495 |
+| cm stream | 290,277 | 290,272 | 290,272 |
+| payload (byte-per-char, with escapes) | 292,433 | 292,442 | 292,442 |
+| `make size` kernel row, in file | 290,729 | 290,746 | 290,746 |
+| `make size` user-programs row, compressed alone / in file | 1,460 / 1,294 | 1,451 / 1,286 | 1,451 / 1,286 |
+| first / last prompt (steps) | 5,963,776 / 11,010,048 (spec figures; the red L1 stops the run before the diagnostic) | 5,898,240 / 11,206,656 | not run |
+
+- **Gates with I1:** `KERNEL_BOOT=1 node --test tests/kernel-boot.test.mjs` 5 of 5 pass (at M0: 1 pass, 4 fail, as L1 and L2 predict). `KERNEL_REAL_BUILD=1 sh kernel/test-build.sh` 43 of 43 pass, R1 to R5 included (at M0: R1 fails on "stdout lists no proc entry").
+- **Keep rule K:** (a) fails: `linux.html` is 9 B larger, not at least 1 B smaller. (b) holds, (c) holds (5,898,240 is inside 5,963,776 ± 131,072), and (e) holds (both builds give the same sha256). (d) was not run, since (a) already decides.
+- **Why it grew.** The 116 B of header became zero padding as D1 computed, and the CM stream did shrink, by 5 B. But the page stores the stream as bytes in a windows-1252 page, where some byte values cost an escape (spec 0056). The payload minus the stream is 2,156 B at M0 and 2,170 B with I1, so the changed stream needs 14 B more in escapes, so the payload grows by 9 B. At this size the escape cost is noise that the coder's saving cannot beat.
+- **Action (OQ2).** The list and README change is committed and then reverted, so the measured state stays in history. The tests (L1, L2, L3, `tests/README.md`) still expect no `proc` and are red again. Reverting them is the test-writer's or orchestrator's job, along with the `m7.md` and `size-candidates.md` records. No `docs/SIZE.md` row, since nothing is saved. Keeping the change at +9 B for the honest `ls /` is the owner's call (OQ2).
