@@ -124,7 +124,7 @@ Before editing, grep for the stale sentences (`stays \`-\``, `four \`-\``, `none
 - **Cut first:** the guard (iii), then the hook (ii).
 
 ## Results (measured 2026-11-27, implementer)
-**Kept.** The cost is +36 B in `linux.html` (303,220 to 303,256 B), all in the page row, within K's 60 B. Code commits on `m8`: `cde7dd2` (search), `8d37b78` (hook), then review round 1's `ba68f88` (show(b) as map's thisArg, -2 B) and `84e189d` (`|` for the hook's first `||`, -1 B).
+**Kept.** The cost is +36 B in `linux.html` (303,220 to 303,256 B), all in the page row, within K's 60 B. Code commits on `m8`: `cde7dd2` (search), `8d37b78` (hook), then review round 1's `9a91f12` (show(b) as map's thisArg, -2 B) and `c923a96` (`|` for the hook's first `||`, -1 B).
 
 ### C1 record
 `make kernel` once in the container, then `make` for each template; the Image and the archive are the same for all of them.

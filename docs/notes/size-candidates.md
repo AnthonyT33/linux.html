@@ -91,7 +91,7 @@ Savings we chose not to take yet. Revisit if the 12 KiB emulator budget gets tig
 - 32-bit word rows or a different window size: no clear gain over 16 bytes per row with ASCII.
 
 ## Declined in #42 (boot timeline)
-- CPU-event markers (a hook on the first instruction, the first trap, the first userland pc): more bytes and touches the emulator; text markers already pass through the page. Taken in #93 (spec 0063): the page sets the existing `cpu.t` hook and records init at the first ECALL from U-mode (+41 B), and the search became unordered (-2 B); the emulator is unchanged.
+- CPU-event markers (a hook on the first instruction, the first trap, the first userland pc): more bytes and touches the emulator; text markers already pass through the page. Taken in #93 (spec 0063): the page sets the existing `cpu.t` hook and records init at the first ECALL from U-mode (+41 B), and the search became unordered (-4 B); the emulator is unchanged.
 - Wall-clock times next to counts: a clock read per stage and a format; counts are exact and repeatable.
 - First-instruction and rootfs-mounted stages: no reliable text marker; first instruction is always count 0.
 - Unordered search: would let the userland stages work without boot messages, but `# ` could then be recorded before `login:` and the search also never ends when a stage is missing (the ordered form does not end either).
