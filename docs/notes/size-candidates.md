@@ -131,3 +131,6 @@ Status after #61 (measured figures in `docs/notes/m7.md`, "#61"):
 - A failed `pipe2` leaves `pf` uninitialised on the first pipeline; the spec puts it out of scope (any behaviour except a hang), and no path hangs.
 - `tools.test AC2 K1` race: cat with operands exits before the test writes stdin (EPIPE from spawnSync). Re-run is green; fix would be to ignore EPIPE in that test.
 - Docker volume `lhtml-impl56` was created by the implementer; remove with `docker volume rm lhtml-impl56` when done.
+
+## Declined: remove the empty `/proc` (#94, spec 0062)
+Removing `dir /proc` from the initramfs takes 116 B out of the cpio contents but makes `linux.html` **9 B larger** (303,229 B): the CM stream shrinks 5 B and the page's byte-per-char escapes grow 14 B. The keep rule (at least 1 B smaller) rejects it, so `/proc` stays as an empty mount point and README Example 1 still lists it. The visible dead end (`ls /proc` is empty) costs a user a moment; keeping the change would cost 9 B. Owner may overrule. `PROC_FS=y` and a `uname` tool were not measured.
