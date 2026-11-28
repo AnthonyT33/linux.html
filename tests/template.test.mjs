@@ -802,14 +802,14 @@ test('T2 a marker split across two batches is found at the batch that completes 
     + '\n3072 Linux version\n3072 init process\n- login:\n- # \n4096 now');
 });
 
-test('T3 stages are recorded only in order: login: and # printed before the kernel line stay unreached', async () => {
+test('T3 stages are recorded in any order: login: and # printed before the kernel line keep their own batch', async () => {
   const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, says({
     2: 'login: \r\n# \r\n', 3: 'Linux version 6\r\n',
   })));
   for (let i = 0; i < 2; i++) firePending();
   press(handler('keydown'), 'F8');
   assert.equal(pre.textContent.trimEnd(), 'login: \n# \nLinux version 6\n' + D + S
-    + '\n3072 Linux version\n- init process\n- login:\n- # \n3072 now');
+    + '\n3072 Linux version\n- init process\n2048 login:\n2048 # \n3072 now');
 });
 
 test('T4 a recorded count is fixed, and the now line is read again at every render', async () => {
@@ -856,4 +856,48 @@ test('T5 the held text never feeds the scan: its own label and the view ASCII ho
   press(keydown, 'F8');
   assert.equal(m.steps, 3073);
   held('F8 after the resume batch printed over a held screen', true);
+});
+
+// A test simulates a trap by calling cpu.t(cause, pc) from a batch; the optional call does nothing when the page set no hook.
+// A hook call inside batch k sees m.steps = 1024 * k. MTIP is the machine timer interrupt as the int32 mcause.
+const MTIP = -2147483641;
+const trap = (cpu, cause) => cpu.t?.(cause, 0x80000000);
+
+test('T6 the shell prompt alone is recorded at the batch that printed it, and a later prompt does not move it', async () => {
+  const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, says({ 2: '# ', 3: '# ' })));
+  for (let i = 0; i < 2; i++) firePending();
+  press(handler('keydown'), 'F8');
+  assert.equal(tlOf(pre), '\n- Linux version\n- init process\n- login:\n2048 # \n3072 now');
+});
+
+test('T7a a trap in the boot batch counts: the hook is installed before the first batch runs', async () => {
+  const { pre, handler } = await controlPage(fakeMachine(undefined, { onBatch: (out, k, cpu) => { if (k === 1) trap(cpu, 8); } }));
+  press(handler('keydown'), 'F8');
+  assert.equal(tlOf(pre), '\n- Linux version\n1024 init process\n- login:\n- # \n1024 now');
+});
+
+test('T7b init is the first trap of cause 8 only, and a later cause 8 does not move it', async () => {
+  const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, {
+    onBatch: (out, k, cpu) => {
+      if (k === 2) { say(out, 'x'); trap(cpu, 11); trap(cpu, MTIP); }
+      if (k === 3) trap(cpu, 8);
+      if (k === 4) { trap(cpu, 8); say(out, '# '); }
+    },
+  }));
+  for (let i = 0; i < 3; i++) firePending();
+  press(handler('keydown'), 'F8');
+  assert.equal(tlOf(pre), '\n- Linux version\n3072 init process\n- login:\n4096 # \n4096 now');
+});
+
+test('T8 once the kernel line is recorded a trap records nothing, and the text rule gives init its own batch', async () => {
+  const { pre, firePending, handler } = await controlPage(fakeMachine(undefined, {
+    onBatch: (out, k, cpu) => {
+      if (k === 2) say(out, 'Linux version 6\r\n');
+      if (k === 3) trap(cpu, 8);
+      if (k === 4) say(out, 'Run /init as init process\r\n');
+    },
+  }));
+  for (let i = 0; i < 3; i++) firePending();
+  press(handler('keydown'), 'F8');
+  assert.equal(tlOf(pre), '\n2048 Linux version\n4096 init process\n- login:\n- # \n4096 now');
 });

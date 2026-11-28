@@ -155,7 +155,7 @@ ${tail(text())}`;
   assert.strictEqual(m.stopped, 0);
 });
 
-gatePage('the packed page boots our kernel and tree to a console of exactly "# ", runs the eighteen commands typed through its keydown handler, and F8 shows a timeline of four unseen stages and a now line', async (t) => {
+gatePage('the packed page boots our kernel and tree to a console of exactly "# ", runs the eighteen commands typed through its keydown handler, and F8 shows a timeline where init and the shell prompt are recorded, once, and the two kernel-text stages are unseen', async (t) => {
   needInputs();
   const dir = mkdtempSync(join(tmpdir(), 'kernel-boot-'));
   const outFile = join(dir, 'linux.html');
@@ -185,6 +185,27 @@ gatePage('the packed page boots our kernel and tree to a console of exactly "# "
 
       const onkeydown = page.ctx.onkeydown;
       assert.strictEqual(typeof onkeydown, 'function', 'the page set no onkeydown');
+      const f8 = () => {
+        const r = onkeydown({ key: 'F8', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault() {} });
+        assert.notStrictEqual(r, false, 'F8: the handler returns false, which cancels the event');
+        if (page.live) page.fire();
+      };
+      // Our kernel prints nothing, so only init (the first system call from user mode) and the shell's prompt are ever seen.
+      const timeline = (when) => {
+        f8();
+        const lines = text().replace(/\s+$/, '').split('\n').slice(-5);
+        assert.strictEqual(lines[0], '- Linux version', `${when}: stage 1; ${JSON.stringify(lines)}`);
+        assert.match(lines[1], /^[1-9][0-9]* init process$/, `${when}: stage 2 is ${JSON.stringify(lines[1])}`);
+        assert.strictEqual(lines[2], '- login:', `${when}: stage 3; ${JSON.stringify(lines)}`);
+        assert.match(lines[3], /^[1-9][0-9]* # $/, `${when}: stage 4 is ${JSON.stringify(lines[3])}`);
+        assert.match(lines[4], /^[1-9][0-9]* now$/, `${when}: the now line is ${JSON.stringify(lines[4])}`);
+        const [init, shell, now] = [lines[1], lines[3], lines[4]].map((l) => Number.parseInt(l, 10));
+        assert.ok(init < shell && shell <= now, `${when}: init ${init}, shell ${shell}, now ${now} are not in order`);
+        return { init, shell };
+      };
+      const atPrompt = timeline('at the first prompt');
+      f8();
+      assert.strictEqual(text(), '# ', 'resuming from the first prompt left the console as something besides "# "');
       for (const [k, [cmd, want, more]] of SESSION.entries()) {
         const t0 = text();
         const keys = [...cmd, 'Enter', ...(more ?? [])];
@@ -196,15 +217,7 @@ gatePage('the packed page boots our kernel and tree to a console of exactly "# "
       }
       pageText = text();
 
-      const f8 = () => {
-        const r = onkeydown({ key: 'F8', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault() {} });
-        assert.notStrictEqual(r, false, 'F8: the handler returns false, which cancels the event');
-        if (page.live) page.fire();
-      };
-      f8();
-      const lines = text().replace(/\s+$/, '').split('\n').slice(-5);
-      assert.deepStrictEqual(lines.slice(0, 4), ['- Linux version', '- init process', '- login:', '- # '], 'the timeline stages');
-      assert.match(lines[4], /^[1-9][0-9]* now$/, `the now line is ${JSON.stringify(lines[4])}`);
+      assert.deepStrictEqual(timeline('after the eighteen commands'), atPrompt, 'the init and shell stages moved between the two reads');
       f8();
       // The guest keeps printing, and resuming runs a batch first, so the text may have grown; the panel must be gone.
       assert.ok(text().startsWith(pageText), 'the second F8 changed the terminal text it started from');
