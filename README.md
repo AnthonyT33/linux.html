@@ -217,7 +217,7 @@ By design:
 
 Today:
 
-- The kernel is now within its size plan: our Image is 1,004,824 B raw, 290 KB with our RISC-V filter and context-mixing model (it was 360 KB with xz). The packed page is about 303 KB (303,256 B), 745 KB under the 1 MiB cap and 24 KB under 320 KiB (`make size CAP=327680`). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
+- The kernel is now within its size plan: our Image is 1,004,824 B raw, 290 KB with our RISC-V filter and context-mixing model (it was 360 KB with xz (it was 350 KB with xz). That 17% gain was tuned on this one kernel; on kernels it was not tuned on it is about 10 to 12% (see `docs/research/cm/HELD-OUT.md`). The packed page is about 303 KB (303,256 B), 745 KB under the 1 MiB cap and 24 KB under 320 KiB (`make size CAP=327680`). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
 - Browser coverage: tested in Node and a simulated page; real-browser runs from disk (Chrome, Firefox, Safari) are still to be done.
