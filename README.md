@@ -10,7 +10,7 @@ It is also a learning project. The code is written with Claude Code and reviewed
 
 As far as we have found, this is the smallest Linux in a single HTML file with no network fetch. The closest we know of is DomLinux at 2,166,735 B (its file size on GitHub; we have not run it), about 7 times larger. Our search was thin, so see [prior art](docs/notes/prior-art.md) for what we checked, and please open an issue if you know of a smaller one.
 
-Credits: the projects this one learned from are listed in [prior art](docs/notes/prior-art.md), among them Fabrice Bellard's JSLinux and TinyEMU, v86, jor1k, LinuxPDF and Cartesi's WebCM.
+Credits and related work: [prior art](docs/notes/prior-art.md) lists the projects this one builds on or sits beside, among them Fabrice Bellard's JSLinux and TinyEMU, v86, jor1k, LinuxPDF and Cartesi's WebCM.
 
 ## Status
 
@@ -217,7 +217,7 @@ By design:
 
 Today:
 
-- The kernel is now within its size plan: our Image is 1,004,824 B raw, 290 KB with our RISC-V filter and context-mixing model (it was 360 KB with xz (it was 350 KB with xz). That 17% gain was tuned on this one kernel; on kernels it was not tuned on it is about 10 to 12% (see `docs/research/cm/HELD-OUT.md`). The packed page is about 303 KB (303,256 B), 745 KB under the 1 MiB cap and 24 KB under 320 KiB (`make size CAP=327680`). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
+- The kernel is now within its size plan: our Image is 1,004,824 B raw, 290 KB with our RISC-V filter and context-mixing model (it was 350 KB with xz). That 17% gain was tuned on this one kernel; on kernels it was not tuned on it is about 10 to 12% (see `docs/research/cm/HELD-OUT.md`). The packed page is about 303 KB (303,256 B), 745 KB under the 1 MiB cap and 24 KB under 320 KiB (`make size CAP=327680`). The payload is raw bytes in a windows-1252 page; see the charset note below for hosting.
 - The compressed instruction extension (C) is not implemented, so our kernel is built without it.
 - Our kernel's serial port is polled (no interrupt), and `poweroff` does not work on our kernel until we add the power-off driver or write it from `init`.
 - Browser coverage: tested in Node and a simulated page; real-browser runs from disk (Chrome, Firefox, Safari) are still to be done.
