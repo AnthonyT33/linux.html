@@ -8,6 +8,10 @@ The file holds four things: a RISC-V CPU emulator written from scratch in JavaSc
 
 It is also a learning project. The code is written with Claude Code and reviewed by the owner, one layer at a time: how a CPU executes instructions, how a machine boots, what a kernel needs from hardware, and what a kernel gives to programs. Each milestone ends with notes on what was explained and learned (`docs/notes/`).
 
+As far as we have found, this is the smallest Linux that boots from a single HTML file with no network fetch. Our search was thin, so see [prior art](docs/notes/prior-art.md) for what we checked, and please open an issue if you know of a smaller one.
+
+Credits: the projects this one learned from are listed in [prior art](docs/notes/prior-art.md), among them Fabrice Bellard's JSLinux and TinyEMU, v86, jor1k, LinuxPDF and Cartesi's WebCM.
+
 ## Status
 
 Milestones 1 to 7 are done and merged: the page boots our own kernel to our own shell, at 303,256 B (version 3). Milestone 8 (publish) is in progress.
