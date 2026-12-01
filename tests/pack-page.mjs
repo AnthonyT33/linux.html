@@ -2,8 +2,9 @@
 // name is not matched by `node --test`): the gates for tests that need terser and the reference build, `pack()` that spawns
 // tools/pack.js, the report parsers, the xz yardstick `xz` with C1 (CM4 compares the CM stream with it), the fixtures F and A,
 // `browserScript()` that turns the bytes of a packed file into the text a browser hands to its JS engine, `payloadOf()` that
-// reads the payload comment back, `staticText()` that reads the page's `<pre>` text, and `openPage()` and `roundTrip()` that
-// run the script of a packed file in node:vm against a stub document.
+// reads the payload comment back, `staticText()` that reads the page's `<pre>` text, `slices()` and `drain()` that drive the
+// generators `model` and `uncm` of web/cm.js (spec 0064), and `openPage()` and `roundTrip()` that run the script of a packed
+// file in node:vm against a stub document.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -140,6 +141,7 @@ const stubDocument = () => {
     get scrollTop() { return this._top; },
     set scrollTop(v) { this._top = Math.min(v, this.scrollHeight); },
     get scrollHeight() { return 16 * this.textContent.split('\n').length; },
+    append(...parts) { this._text += parts.map(String).join(''); },
     set innerHTML(v) { throw new Error('innerHTML'); },
     set outerHTML(v) { throw new Error('outerHTML'); },
     insertAdjacentHTML() { throw new Error('insertAdjacentHTML'); },
@@ -202,6 +204,16 @@ export function staticText(buf) {
   return m[1];
 }
 
+// Drives a generator (spec 0064: `model` and `uncm` suspend between slices) to its end: { value, suspended } where `suspended` is
+// the number of next() calls that did not finish it. `drain` is the value alone.
+export function slices(it) {
+  assert.equal(typeof it?.next, 'function', `a generator was expected, got ${Object.prototype.toString.call(it)}`);
+  let r, suspended = 0;
+  while (!(r = it.next()).done) suspended++;
+  return { value: r.value, suspended };
+}
+export const drain = (it) => slices(it).value;
+
 const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
 
 // boot got the two parts byte for byte, as real Uint8Arrays: the call spied by `openPage`'s `boot`.
@@ -214,15 +226,17 @@ export function assertBootCall(c, image, dtb) {
 }
 export const spyBoot = (calls) => (...a) => calls.push({ a, tags: a.map((x) => Object.prototype.toString.call(x)), copy: a.map((x) => Uint8Array.from(x ?? [])) });
 
-// K1 and the packing tests: the page's callbacks run until boot is called (the unpacker decodes from one timer, spec 0058); boot
-// gets the two parts byte for byte, as real Uint8Arrays, once, and a machine built from them equals one built from the originals.
+// K1 and the packing tests: the page's callbacks run until boot is called (the unpacker decodes in slices of at most 65,536
+// bytes, one timer callback each, spec 0064, so at most ceil(n / 49,152) + 2 of them for n packed bytes); boot gets the two parts
+// byte for byte, as real Uint8Arrays, once, and a machine built from them equals one built from the originals.
 export async function roundTrip(out, image, dtb) {
   const calls = [];
   const page = openPage(out, { boot: spyBoot(calls) });
   try {
     assert.equal(page.loadError, null, `loading the script threw: ${page.loadError?.stack}`);
+    const limit = Math.ceil((image.length + dtb.length) / 49152) + 2;
     for (let n = 0; calls.length === 0; n++) {
-      assert.ok(n < 10, 'ten callbacks ran and boot was not called');
+      assert.ok(n < limit, `${limit} callbacks ran and boot was not called`);
       assert.ok(page.live, 'the page left nothing scheduled and boot was not called');
       page.fire();
     }
@@ -243,7 +257,9 @@ export async function roundTrip(out, image, dtb) {
 // Blob, Response, DecompressionStream, fetch, XMLHttpRequest or WebSocket, so a page that still decodes base64 or decompresses
 // with the browser's streams fails to load. Uint8Array is the host's, so arrays share one realm. With `boot`, the page's own
 // `boot =` assignment is a silent no-op and the spy is called.
-// The clock advances 1 ms per Date.now() call plus every slept delay.
+// The clock advances 1 ms per Date.now() call plus every slept delay. `live.ms` is the delay as a browser converts it (WebIDL
+// long: ToNumber, NaN to 0, truncated, so an undefined delay is 0), and `fire` passes the call's extra arguments on to the callback;
+// the clock still sleeps the delay as it was given, so the virtual time of the boot tests does not change.
 export function openPage(outFile, { boot } = {}) {
   const script = browserScript(readFileSync(outFile));
   const { pre, document } = stubDocument();
@@ -253,9 +269,10 @@ export function openPage(outFile, { boot } = {}) {
   const sandbox = {
     document, Uint8Array,
     Date: { now: () => slept + ++ticks },
-    setTimeout(fn, ms) {
+    setTimeout(fn, ms, ...args) {
       assert.ok(!page.live, 'setTimeout was called while an earlier callback is still pending');
-      page.live = { id: ++ids, fn, ms };
+      const long = Math.trunc(Number(ms));
+      page.live = { id: ++ids, fn, args, given: ms, ms: Number.isFinite(long) ? long : 0 };
       return ids;
     },
     clearTimeout(id) { if (page.live && page.live.id === id) page.live = null; },
@@ -280,8 +297,8 @@ export function openPage(outFile, { boot } = {}) {
   page.fire = () => {
     const p = page.live;
     page.live = null;
-    if (p.ms > 0) slept += p.ms;
-    p.fn();
+    if (p.given > 0) slept += p.given;
+    p.fn(...p.args);
   };
   return page;
 }

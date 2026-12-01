@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LABELS, REF_DTB, REF_IMAGE, REPO, fixtureF, needsBuild, needsTerser, pack, payloadOf, reportRows, roundTrip } from './pack-page.mjs';
+import { LABELS, REF_DTB, REF_IMAGE, REPO, drain, fixtureF, needsBuild, needsTerser, pack, payloadOf, reportRows, roundTrip } from './pack-page.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'pack-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -46,7 +46,7 @@ async function onePass(file, image, dtb) {
   const { B, X } = payloadOf(file), p = joined(dtb, image);
   assert.equal(B[0], 0x01, 'the lead byte');
   const { uncm } = await import('../web/cm.js');
-  const got = uncm(Uint8Array.from(X), p.length, 1);
+  const got = drain(uncm(Uint8Array.from(X), p.length, 1));
   assert.ok(Buffer.from(got).equals(Buffer.from(p)), 'the payload does not decode, with uncm and the filter, to the DTB then the image');
   return { X, B };
 }

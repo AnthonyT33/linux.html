@@ -1,6 +1,6 @@
 // The packed page boots (issue #38): `node tools/pack.js` on the reference Image and DTB, then the script of the output
 // run in node:vm with no boot spy and no Blob, Response or DecompressionStream (the page unpacks with its own context-mixing
-// decoder, spec 0058, from one timer so that the message in the <pre> can paint), so the unpacker, the inlined modules
+// decoder, spec 0058, in slices of one timer callback each, spec 0064, so that the message in the <pre> can paint), so the unpacker, the inlined modules
 // (sloppy classic-script code, minified with top-level mangling) and the template's glue run together to a root prompt. The
 // stub <pre> starts with the file's static text, and once the login prompt shows, that text must be gone.
 //

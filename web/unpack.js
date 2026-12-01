@@ -1,6 +1,7 @@
-// The unpacker: the last statement of the page's one classic script,
+// The unpacker: the last statements of the page's one classic script,
 // inlined and minified by tools/pack.js. At load it schedules the decode,
-// which calls boot(image, dtb) once, with two Uint8Arrays. No DOM, no fetch.
+// which runs in slices and then calls boot(image, dtb) once, with two
+// Uint8Arrays. Its only DOM use is a dot per slice in the <pre>. No fetch.
 //
 // Contract with pack.js. PAYLOAD, SPLIT, LENGTH and FILTER are
 // placeholders, not variables: after minification pack replaces every
@@ -39,15 +40,30 @@
 // - DTB first, so the split is the DTB length: 4 digits for the 1,536-B
 //   reference tree, where the image length would need 7. machine() places
 //   both parts in RAM itself, so nothing else about the layout is stored.
-// - The decode (uncm, web/cm.js, inlined just before this) is synchronous
-//   and takes seconds, and a script's synchronous work blocks the first
-//   paint. So it runs from one timer, and the template's static message in
-//   the <pre> shows meanwhile; the first batch's show() replaces it. 99 ms,
-//   not 0: a 0 ms timer can run before the first frame.
-// - PAYLOAD is the callback's default parameter, so it is made when the
-//   timer fires (setTimeout passes no argument) and needs no variable. The
-//   arrows' parameters hold f and the result: an assignment would hit the
-//   page globals t or p (pack.js, "Reserved names").
+// - The decode (uncm, web/cm.js, inlined just before this) takes seconds,
+//   and a task that long blocks every paint and can bring up the browser's
+//   slow-script prompt. uncm is a generator that stops every 65,536 bytes,
+//   so it runs as a chain of timers, one slice each: the first after 99 ms
+//   (not 0: a 0 ms timer can run before the first frame, and the template's
+//   static message in the <pre> must paint), then the next 20 ms after each
+//   slice. 20, not 0: a browser may run a timer that is already due before
+//   an overdue frame, so a 0 ms chain might never show a dot, and 20 ms
+//   spans a 60 Hz frame. The first batch's show() replaces the message.
+// - Each slice but the last appends one `.` to the message (text only, as
+//   show writes the <pre>), so progress is visible; the last calls boot.
+// - The chain keeps its state in two globals, g (the generator) and s (the
+//   step), the cheapest form (pack.js, "Reserved names"). s gets an
+//   undefined argument from setTimeout (append returns undefined), so its
+//   default parameter takes the next slice. Passing it there saves the
+//   comma expression.
+// - s tests next()'s value, not done: a slice that is not the last yields
+//   undefined (model's bare yield), and the last returns a Uint8Array,
+//   which is truthy even when empty. 10 B shorter than reading done.
+// - PAYLOAD is the first callback's default parameter, so it is made when
+//   the timer fires (setTimeout passes no argument) and needs no variable.
+//   The arrows' parameters hold f and the result: an assignment would hit
+//   the page globals t or p (pack.js, "Reserved names").
 // - slice copies where subarray would not, but is 3 B shorter at each use.
-setTimeout((f = PAYLOAD) => (p => boot(p.slice(SPLIT), p.slice(0, SPLIT)))(uncm(Uint8Array.from((f + '').slice(6, -37).match(/\*?./gs),
-  (c, i, j = f().indexOf(c)) => ~j ? j && j + 127 : c.charCodeAt(1) - 64 || c.charCodeAt()), LENGTH, FILTER)), 99)
+s = (v = g.next().value) => v ? boot(v.slice(SPLIT), v.slice(0, SPLIT)) : setTimeout(s, 20, p.append('.'));
+setTimeout((f = PAYLOAD) => (g = uncm(Uint8Array.from((f + '').slice(6, -37).match(/\*?./gs),
+  (c, i, j = f().indexOf(c)) => ~j ? j && j + 127 : c.charCodeAt(1) - 64 || c.charCodeAt()), LENGTH, FILTER), s()), 99)

@@ -5,8 +5,8 @@
 // comment back. E1 packs fixture A (512 KiB of noise after fixture F's tree: the filter cannot code it, so pack takes the
 // unfiltered path, and its stream holds the byte sequences that would break an HTML page: a script end, `<!`, CR, `*/`,
 // replacement patterns) and boots it through the simulation. E2 pins the shape of the file, E3 the escape, E5 checks the
-// simulation itself, S2 bounds the unpacker, and U1 and U2 pin the message in the `<pre>` and the one timer that defers the
-// decode so the message can paint. They need terser on PATH (the gate of pack-page.mjs), except E5.
+// simulation itself, S2 bounds the unpacker, and U1 and U2 pin the message in the `<pre>` and the chain of timers that runs the
+// decode in slices (spec 0064) so the message can paint, one dot per slice. They need terser on PATH (the gate of pack-page.mjs), except E5.
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -145,16 +145,32 @@ needsTerser('U1 the page holds one pre, and its static text is 1 to 32 printable
   assert.ok(!/[<>&]/.test(message), `the text of the pre holds <, > or &: ${JSON.stringify(message)}`);
 });
 
-needsTerser('U2 at load the page has called nothing and has one callback pending after 16 to 99 ms; that callback calls boot once with the image and the DTB', { timeout: 120000 }, () => {
-  const calls = [], page = openPage(packF().out, { boot: spyBoot(calls) });
+needsTerser('U2 at load nothing is called and one callback is pending after 16 to 99 ms; the decode then runs in slices, one callback each, and each callback before the last adds one dot and schedules the next in 17 to 50 ms, and the last calls boot once with the image and the DTB and leaves the text alone', { timeout: 120000 }, () => {
+  const calls = [], { out, file } = packF(), page = openPage(out, { boot: spyBoot(calls) }), base = staticText(file);
   try {
     assert.equal(page.loadError, null, `loading the script threw: ${page.loadError?.stack}`);
     assert.equal(calls.length, 0, 'boot was called while the script loaded');
     assert.ok(page.live, 'no callback is pending after load');
     assert.ok(page.live.ms >= 16 && page.live.ms <= 99, `the callback is pending after ${page.live.ms} ms`);
-    page.fire();
-    assert.equal(calls.length, 1, `boot was called ${calls.length} times by the callback`);
+    assert.equal(page.pre.textContent, base, 'the text at load is not the static text');
+    let fired = 0, dots = 0, last;
+    while (calls.length === 0) {
+      assert.ok(fired < 3, `boot was not called by callback ${fired}, which is 2 or 3 slices of 49,152 to 65,536 bytes for ${F.image.length + F.dtb.length} bytes`);
+      assert.ok(page.live, `no callback is pending after callback ${fired}`);
+      last = page.pre.textContent;
+      page.fire();
+      fired++;
+      if (calls.length > 0) break;
+      dots++;
+      assert.equal(page.pre.textContent, base + '.'.repeat(dots), `the text after callback ${fired}`);
+      assert.ok(page.live, `no callback is pending after callback ${fired}`);
+      assert.ok(page.live.ms >= 17 && page.live.ms <= 50, `callback ${fired + 1} is pending after ${page.live.ms} ms`);
+    }
+    assert.ok(fired >= 2, 'boot was called by the first callback, so nothing was sliced');
+    assert.equal(calls.length, 1, `boot was called ${calls.length} times`);
     assertBootCall(calls[0], F.image, F.dtb);
+    assert.equal(page.pre.textContent, last, 'the callback that called boot changed the text');
+    assert.equal(page.live, null, 'the callback that called boot scheduled another');
     assert.equal(page.ctx.p, page.pre, 'the unpacker changed the global p, which the template uses for the pre');
     assert.equal(typeof page.ctx.t, 'function', 'the unpacker changed the global t, which the template uses for the terminal');
     assert.equal(typeof page.ctx.show, 'function', 'the unpacker changed the global show, which the template uses for the screen');

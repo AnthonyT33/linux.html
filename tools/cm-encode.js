@@ -57,13 +57,16 @@ export function filter(x) {
 export function encode(y, points = []) {
   const n = y.length, out = [], marks = new Int32Array(n + 1);
   let a = 0, b = 4294967295, k = 0;
-  model(n, (p) => {
+  // model is the page's generator (it suspends between slices so the page
+  // can repaint); the encoder has nothing to show, so it runs it to the end.
+  const run = model(n, (p) => {
     const bit = y[k >> 3] >> (7 - (k & 7)) & 1, m = a + Math.floor((b - a) * p);
     if (bit) b = m; else a = m + 1;
     while (!((a ^ b) >>> 24)) { out.push(b >>> 24); a = a << 8 >>> 0; b = (b << 8 | 255) >>> 0; }
     if (!(++k & 7)) marks[k >> 3] = out.length;
     return bit;
   });
+  while (!run.next().done);
   out.push((a >>> 24) + 1);
   return { stream: Uint8Array.from(out), at: points.map((j) => marks[j]) };
 }

@@ -37,8 +37,9 @@
 // Reserved names. The template assigns the page globals t, p, show and boot
 // at load, so no module may declare one at its top level: the assignment
 // would hit the module's name instead (or throw, for a const). The keydown
-// handler's k is a parameter, not a global. terser's top-level mangling is
-// safe: nothing outside the script refers to its names (no inline handlers,
+// handler's k is a parameter, not a global. The unpacker assigns the
+// globals g and s (its slice chain), so no module may declare those either.
+// terser's top-level mangling is safe: nothing outside the script refers to its names (no inline handlers,
 // no second script), and terser never renames or shadows an undeclared
 // global. PAYLOAD, SPLIT, LENGTH and FILTER are the unpacker's placeholders
 // (web/unpack.js); no other text in the script may contain those names.
@@ -77,8 +78,9 @@
 //
 // Why CM: on our kernel it is about 17% smaller than xz with its RISC-V
 // filter, for about 3 KB of decoder (web/cm.js) and a decode of seconds
-// rather than a fraction of one. Browsers ship no decoder for either, so
-// the page carries its own. The model uses only exactly-defined arithmetic,
+// rather than a fraction of one, which the page runs in slices of 65,536
+// bytes with a dot after each but the last, so it repaints and shows progress meanwhile.
+// Browsers ship no decoder for either, so the page carries its own. The model uses only exactly-defined arithmetic,
 // so every engine decodes the same bytes, and pack runs the very model the
 // page runs (imported, not copied).
 // Why the fallback: the filter cannot represent an input with an unpaired

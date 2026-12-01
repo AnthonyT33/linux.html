@@ -1,6 +1,6 @@
 // The stage-3 decoder: uncm(d, n, f) decodes the context-mixing (CM) stream
 // d into n bytes and, when f is set, undoes our RISC-V filter. Inlined by
-// tools/pack.js before web/unpack.js, which calls it once, from a timer.
+// tools/pack.js before web/unpack.js, which runs it one slice per timer.
 // The packer's encoder (tools/cm-encode.js) imports `model` from here, so
 // encoder and decoder run one copy of it: two copies could drift apart
 // without any error and the page would decode garbage.
@@ -22,7 +22,8 @@
 // or trig functions (each engine approximates those its own way), nor a
 // clock or Math.random. The squash table is built by repeated
 // multiplication for that reason. Every table is made fresh in each call,
-// so one decode cannot leave state for the next.
+// so one decode cannot leave state for the next, and two live decodes
+// share none. Slicing only suspends and resumes: the arithmetic is the same.
 //
 // The research behind it (model, constants, contexts and filter, tuned on
 // the version 2 Image) is in docs/research/cm/.
@@ -33,7 +34,10 @@
 // bit, the decoder's io reads one from the stream. The 16 leading zeros
 // let every context read the bytes "before" the start without a test, and
 // x is a whole number of words because the model reads it as LE32 words.
-export function model(n, io) {
+// It is a generator so the page can decode in slices: it suspends before
+// each byte whose index p in x is a multiple of 65,536, and its return
+// value is x. Callers that want it all at once drain it.
+export function *model(n, io) {
   const x = new Uint8Array(n + 19 & -4), I = new Int32Array(x.buffer), T = new Int32Array(1 << 23), Q = [], S = [];
   const H = (a, b) => Math.imul(a ^ Math.imul(b + 1, 0x9E3779B1), 0x9E3779B1) ^ a >>> 15;
   // Q is squash (the logistic 1 / (1 + e^-v)) at v = -11 to 11 in steps of
@@ -72,6 +76,12 @@ export function model(n, io) {
   };
   const m5 = MM(5), m2 = MM(2);
   for (let p = 16; p < n + 16; p++) {
+    // The slice boundary. Only control flow: every table lives in this
+    // call's frame, so suspending changes no prediction and the stream is
+    // the same as an unsliced run's. p starts at 16, so the first slice is
+    // 65,520 bytes and never empty. The yield carries no value: the page
+    // tells the last slice by its value alone (web/unpack.js).
+    if (!(p & 65535)) yield;
     // RISC-V code is 32-bit words (and 16-bit halves), so most contexts key
     // on pos, the byte's index in its LE word, and on whole earlier words.
     const pos = p & 3, b = p - pos >> 2, w1 = I[b - 1], w2 = I[b - 2], part = I[b] & ~(-1 << 8 * pos) | pos << 24;
@@ -153,10 +163,13 @@ export function model(n, io) {
 //   next word is the absolute address, big-endian. Subtract i and split it
 //   into AUIPC's upper part and the second word's signed 12-bit immediate
 //   (hence addr - lo), and the pair's register from bits 27-31.
-export function uncm(d, n, f) {
+//
+// uncm is a generator too: yield* passes model's slices through, so each
+// next() decodes one slice, and the last returns the n bytes.
+export function *uncm(d, n, f) {
   let a = 0, b = 4294967295, x = 0, q = 0;
   for (let i = 4; i--;) x = (x << 8 | d[q++]) >>> 0;
-  const o = model(n, (p) => {
+  const o = yield* model(n, (p) => {
     const m = a + Math.floor((b - a) * p), y = x <= m ? (b = m, 1) : (a = m + 1, 0);
     while (!((a ^ b) >>> 24)) { a = a << 8 >>> 0; b = (b << 8 | 255) >>> 0; x = (x << 8 | d[q++]) >>> 0; }
     return y;

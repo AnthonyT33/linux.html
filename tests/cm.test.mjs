@@ -6,6 +6,8 @@
 // round-trips. The RISC-V words are built here from the ISA, and the expected filter output is typed from the spec's layout.
 // Both modules are imported inside each test, so a missing module fails that test and not the whole file. CM4 and CM5 need the
 // reference Image and `make kernel`; S1 and D2 need terser; CM4 uses xz as a yardstick only.
+// Since spec 0064 `model` and `uncm` are generators that suspend between slices of 49,152 to 65,536 bytes, so every caller here
+// drains them (`drain` of pack-page.mjs, the done value) and G1 to G3 pin the slicing itself.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { C1, REF_IMAGE, REPO, bytes, needsTerser, needsXzBuild, prng, xz } from './pack-page.mjs';
+import { C1, REF_IMAGE, REPO, bytes, drain, needsTerser, needsXzBuild, prng, slices, xz } from './pack-page.mjs';
 
 const cm = () => import('../web/cm.js');
 const enc = () => import('../tools/cm-encode.js');
@@ -33,13 +35,13 @@ function assertSame(got, want, what) {
 
 async function rawRoundTrips(x, what) {
   const { uncm } = await cm(), { encode } = await enc();
-  assertSame(uncm(Uint8Array.from(encode(x).stream), x.length, 0), x, `${what} (raw)`);
+  assertSame(drain(uncm(Uint8Array.from(encode(x).stream), x.length, 0)), x, `${what} (raw)`);
 }
 
 async function roundTrips(x, what) {
   const { uncm } = await cm(), { compress } = await enc();
   const c = compress(x);
-  assertSame(uncm(Uint8Array.from(c.stream), x.length, c.f), x, what);
+  assertSame(drain(uncm(Uint8Array.from(c.stream), x.length, c.f)), x, what);
   return c;
 }
 
@@ -89,7 +91,7 @@ needsXzBuild('CM4 the first 256 KiB of the reference Image round-trips in 10 s, 
   assert.ok(changed >= 1000, `the filter changes ${changed} bytes of this window, fewer than 1,000: move the window`);
   const c = compress(x);
   const started = performance.now();
-  const got = uncm(Uint8Array.from(c.stream), x.length, c.f);
+  const got = drain(uncm(Uint8Array.from(c.stream), x.length, c.f));
   const seconds = (performance.now() - started) / 1000;
   assertSame(got, x, 'CM4');
   const ref = xz(C1, Buffer.from(x)).length;
@@ -105,7 +107,7 @@ test('CM5 our kernel Image is filtered (f = 1), round-trips, and decodes in 20 s
   const c = compress(x);
   assert.equal(c.f, 1, 'our kernel needs the unfiltered fallback');
   const started = performance.now();
-  const got = uncm(Uint8Array.from(c.stream), x.length, c.f);
+  const got = drain(uncm(Uint8Array.from(c.stream), x.length, c.f));
   const seconds = (performance.now() - started) / 1000;
   assertSame(got, x, 'CM5');
   t.diagnostic(`CM5: ${x.length} B in, stream ${c.stream.length} B, decode ${seconds.toFixed(1)} s`);
@@ -276,7 +278,7 @@ test('T1 a cut, flipped or empty stream makes uncm throw or return exactly n byt
   const cases = [...[0, 1, 2, 4, Math.floor(N / 2), N - 1].map((k) => [`cut to ${k} of ${N}`, S.slice(0, k), R.length, c.f]), [`byte ${Math.floor(N / 2)} flipped`, flipped, R.length, c.f], ['an empty stream, n 100,000', new Uint8Array(0), 100000, 1]];
   for (const [name, d, n, f] of cases) {
     let got;
-    try { got = uncm(d, n, f); } catch { continue; }
+    try { got = drain(uncm(d, n, f)); } catch (e) { if (e?.code === 'ERR_ASSERTION') throw e; continue; }
     assert.equal(tag(got), '[object Uint8Array]', `${name}: ${tag(got)}`);
     assert.equal(got.length, n, `${name}: length`);
   }
@@ -287,9 +289,88 @@ test('D1 two encodes of one input give one stream, and decodes interleaved with 
   const a = cm2Input(), b = dense(1);
   const sa1 = compress(a), sa2 = compress(a), sb = compress(b);
   assert.deepStrictEqual([sa1.f, [...sa1.stream]], [sa2.f, [...sa2.stream]], 'the second encode of the same input differs');
-  assertSame(uncm(Uint8Array.from(sa1.stream), a.length, sa1.f), a, 'decode of a');
-  assertSame(uncm(Uint8Array.from(sb.stream), b.length, sb.f), b, 'decode of b');
-  assertSame(uncm(Uint8Array.from(sa1.stream), a.length, sa1.f), a, 'second decode of a');
+  assertSame(drain(uncm(Uint8Array.from(sa1.stream), a.length, sa1.f)), a, 'decode of a');
+  assertSame(drain(uncm(Uint8Array.from(sb.stream), b.length, sb.f)), b, 'decode of b');
+  assertSame(drain(uncm(Uint8Array.from(sa1.stream), a.length, sa1.f)), a, 'second decode of a');
+});
+
+// io(p) of `model` codes one bit and returns it: here it hands out the bits of `src`, most significant bit first, and counts its calls.
+function bitsOf(src) {
+  let k = 0;
+  const io = () => src[k >> 3] >> (7 - (k++ & 7)) & 1;
+  io.calls = () => k;
+  return io;
+}
+
+// Drives model(n, io) with next(), returning the bytes coded in each slice (io calls / 8, asserted to be whole), the done value
+// and the total io calls.
+async function modelSlices(n, seed) {
+  const { model } = await cm(), src = noise(n, seed), io = bitsOf(src), it = model(n, io);
+  assert.equal(typeof it?.next, 'function', `model(n, io) returned ${tag(it)}, a generator was expected`);
+  const sizes = [];
+  let r, before = 0;
+  do {
+    r = it.next();
+    const calls = io.calls() - before;
+    assert.equal(calls % 8, 0, `slice ${sizes.length + 1} made ${calls} io calls, not a whole number of bytes`);
+    sizes.push(calls / 8);
+    before = io.calls();
+    assert.ok(sizes.length <= 100, 'more than 100 slices');
+  } while (!r.done);
+  return { src, sizes, x: r.value, calls: io.calls() };
+}
+
+test('G1 model(140,000, io) suspends into slices of 49,152 to 65,536 bytes (the last at most 65,536) that add up to n, and the done value holds the bytes the io bits spell', { timeout: 120000 }, async () => {
+  const n = 140000, { src, sizes, x, calls } = await modelSlices(n, 140000);
+  const last = sizes.at(-1);
+  assert.ok(sizes.length >= 3, `${sizes.length} slices: ${sizes}`);
+  sizes.slice(0, -1).forEach((b, i) => assert.ok(b >= 49152 && b <= 65536, `slice ${i + 1} codes ${b} bytes, outside 49,152 to 65,536`));
+  assert.ok(last <= 65536, `the last slice codes ${last} bytes, above 65,536`);
+  assert.equal(sizes.reduce((a, b) => a + b, 0), n, `the slices ${sizes} do not add up to n`);
+  assert.equal(calls, 8 * n, 'total io calls');
+  assertSame(Uint8Array.from(x.subarray(16, 16 + n)), src, 'x[16..16+n)');
+});
+
+test('G1b model(1,000, io) is one slice: the first next() is done, with the bytes the io bits spell', async () => {
+  const n = 1000, { src, sizes, x } = await modelSlices(n, 1000);
+  assert.deepStrictEqual(sizes, [n], 'the first next() of a 1,000-byte model was not its last');
+  assertSame(Uint8Array.from(x.subarray(16, 16 + n)), src, 'x[16..16+n)');
+});
+
+// A text-like input (compressible, with no AUIPC x2 words) with a JAL x1 every 256 bytes that calls one address: the filter turns
+// each into the same absolute target, so compress takes it (f = 1).
+function jalMix(n) {
+  const x = Uint8Array.from(textOf(n, 64));
+  for (let at = 64; at + 4 <= n; at += 256) put(x, at, jal(1, 100000 - at));
+  return x;
+}
+
+test('G2 uncm(stream, n, 1) of a filtered 140,000-byte input suspends at least twice, and its done value is the input byte for byte', { timeout: 120000 }, async () => {
+  const { uncm } = await cm(), { compress, filter } = await enc();
+  const x = jalMix(140000), c = compress(x);
+  assert.ok(!buf(filter(x)).equals(buf(x)), 'the filter does not change the input');
+  assert.equal(c.f, 1, 'compress did not take the filter');
+  const { value, suspended } = slices(uncm(Uint8Array.from(c.stream), x.length, 1));
+  assert.ok(suspended >= 2, `uncm suspended ${suspended} times`);
+  assertSame(value, x, 'G2');
+});
+
+test('G3 two uncm generators advanced alternately, one next() at a time, each end with their own input', { timeout: 120000 }, async () => {
+  const { uncm } = await cm(), { compress } = await enc();
+  const inputs = [Uint8Array.from(textOf(70000, 7)), cat(textOf(35000, 8), noise(35000, 9))].map((x) => ({ x, c: compress(x) }));
+  assert.notDeepEqual([...inputs[0].x.subarray(0, 64)], [...inputs[1].x.subarray(0, 64)], 'the two inputs start alike');
+  const live = inputs.map(({ x, c }) => {
+    const it = uncm(Uint8Array.from(c.stream), x.length, c.f);
+    assert.equal(typeof it?.next, 'function', `uncm returned ${tag(it)}, a generator was expected`);
+    return { it, r: { done: false }, suspended: 0 };
+  });
+  while (live.some((d) => !d.r.done)) {
+    for (const d of live) if (!d.r.done) { d.r = d.it.next(); if (!d.r.done) d.suspended++; }
+  }
+  live.forEach((d, i) => {
+    assert.ok(d.suspended >= 1, `decode ${i} never suspended, so the two were not interleaved`);
+    assertSame(d.r.value, inputs[i].x, `decode ${i}`);
+  });
 });
 
 const BANNED = /Math\.(exp|expm1|log|log1p|log2|log10|pow|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|cbrt|hypot|random)\b/;
@@ -324,7 +405,10 @@ test('M1 decoding 65,536 bytes takes 64 MiB or less of resident memory more than
     const measured = `import { readFileSync } from 'node:fs';
       const [url, file, n] = process.argv.slice(-3);
       const { uncm } = await import(url);
-      uncm(new Uint8Array(readFileSync(file)), Number(n), 0);
+      const it = uncm(new Uint8Array(readFileSync(file)), Number(n), 0);
+      let r;
+      do r = it.next(); while (!r.done);
+      if (r.value.length !== Number(n)) throw new Error('decoded ' + r.value.length + ' bytes, not ' + n);
       console.log(process.resourceUsage().maxRSS);`;
     const launcher = `import { spawnSync } from 'node:child_process';
       const [code, url, file] = process.argv.slice(-3);
