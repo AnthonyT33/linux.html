@@ -56,11 +56,14 @@
 //   undefined argument from setTimeout (append returns undefined), so its
 //   default parameter takes the next slice. Passing it there saves the
 //   comma expression.
+// - s tests next()'s value, not done: a slice that is not the last yields
+//   undefined (model's bare yield), and the last returns a Uint8Array,
+//   which is truthy even when empty. 10 B shorter than reading done.
 // - PAYLOAD is the first callback's default parameter, so it is made when
 //   the timer fires (setTimeout passes no argument) and needs no variable.
 //   The arrows' parameters hold f and the result: an assignment would hit
 //   the page globals t or p (pack.js, "Reserved names").
 // - slice copies where subarray would not, but is 3 B shorter at each use.
-s = (r = g.next(), v = r.value) => r.done ? boot(v.slice(SPLIT), v.slice(0, SPLIT)) : setTimeout(s, 20, p.append('.'));
+s = (v = g.next().value) => v ? boot(v.slice(SPLIT), v.slice(0, SPLIT)) : setTimeout(s, 20, p.append('.'));
 setTimeout((f = PAYLOAD) => (g = uncm(Uint8Array.from((f + '').slice(6, -37).match(/\*?./gs),
   (c, i, j = f().indexOf(c)) => ~j ? j && j + 127 : c.charCodeAt(1) - 64 || c.charCodeAt()), LENGTH, FILTER), s()), 99)

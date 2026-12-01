@@ -79,7 +79,8 @@ export function *model(n, io) {
     // The slice boundary. Only control flow: every table lives in this
     // call's frame, so suspending changes no prediction and the stream is
     // the same as an unsliced run's. p starts at 16, so the first slice is
-    // 65,520 bytes and never empty.
+    // 65,520 bytes and never empty. The yield carries no value: the page
+    // tells the last slice by its value alone (web/unpack.js).
     if (!(p & 65535)) yield;
     // RISC-V code is 32-bit words (and 16-bit halves), so most contexts key
     // on pos, the byte's index in its LE word, and on whole earlier words.
