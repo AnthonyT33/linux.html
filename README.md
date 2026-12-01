@@ -61,7 +61,7 @@ You need only a browser; nothing is built or installed.
 
 1. **Get the file.** Clone this repo, or download [`linux.html`](linux.html) alone (on GitHub, open it and choose "Download raw file").
 2. **Open it from disk**: double-click it, or drag it onto a browser window (a current desktop browser). Do not serve it from a web server that adds `charset=utf-8` (see below).
-3. **Wait about 8 seconds.** The page says `Unpacking...` while it decompresses the kernel, then boots it. The first thing the machine prints is the prompt `# `.
+3. **Wait about 8 seconds.** The page says `Unpacking...` and adds a dot every half second or so while it decompresses the kernel, then boots it. The first thing the machine prints is the prompt `# `.
 4. **Click the page and type.** There is no login. The machine is only in memory, so a reload starts you over with nothing saved.
 
 Below, lines starting with `# ` are what you type after the prompt (do not type the `# `); the other lines are what the machine prints back.
@@ -142,7 +142,7 @@ On a Mac laptop hold Fn for F8 and F9. The panel and its memory window keys are 
 
 ## How to use it
 
-Open `linux.html` in any current desktop browser. The page shows `Unpacking...` while it decompresses the kernel with its own context-mixing decoder (no browser decompression API), then boots it and shows the console. Click the page and type. The decode takes about 8 s in Node and Chromium on a fast machine (longer on a slow one) and about 42 MB of memory.
+Open `linux.html` in any current desktop browser. The page shows `Unpacking...`, with a dot per 64 KiB decoded, while it decompresses the kernel with its own context-mixing decoder (no browser decompression API), then boots it and shows the console. Click the page and type. The decode takes about 8 s in Node and Chromium on a fast machine (longer on a slow one) and about 42 MB of memory.
 
 The page is declared windows-1252 and carries the compressed kernel as raw bytes, one byte per character, so the browser must decode it as windows-1252 (`document.characterSet` shows it). From disk nothing overrides that. A web server that sends `Content-Type: text/html; charset=utf-8` (GitHub Pages does) overrides the page's own declaration, and the page then fails to boot, so serve it with no charset or with `windows-1252`, or offer it as a download.
 
