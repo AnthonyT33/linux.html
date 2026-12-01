@@ -7,7 +7,7 @@ Searched on 2026-11-28, two passes. Nothing was downloaded or run, so **no file 
 - **derived**: arithmetic on metadata numbers, labelled as an estimate.
 - **none**: we looked and found no figure.
 
-Our file: 303,256 B, a no-MMU RV32 Linux booted by a purpose-built emulator, in one HTML file with no network fetch.
+Our file: 303,338 B, a no-MMU RV32 Linux booted by a purpose-built emulator, in one HTML file with no network fetch.
 
 ## Table: things that boot Linux
 
@@ -52,7 +52,7 @@ js1k, js13k, dwitter and demo-scene archives: the HN queries for js13k returned 
 Moderate for "no smaller single-file Linux in the places we looked", weak for "none exists".
 
 What changed on the second pass:
-- We found a **direct competitor**: DomLinux (2026-08-30) claims exactly our category (RV32 nommu Linux, `mini-rv32ima`-style emulator, one HTML file, no fetch) at **2,166,735 B** by GitHub metadata. Ours at 303,256 B is about 7.1 times smaller (2,166,735 / 303,256). The claim "first single-file in-browser Linux" is not true; DomLinux and LEAHHF both predate our claim and both use the single-file approach.
+- We found a **direct competitor**: DomLinux (2026-08-30) claims exactly our category (RV32 nommu Linux, `mini-rv32ima`-style emulator, one HTML file, no fetch) at **2,166,735 B** by GitHub metadata. Ours at 303,338 B is about 7.1 times smaller (2,166,735 / 303,338). The claim "first single-file in-browser Linux" is not true; DomLinux and LEAHHF both predate our claim and both use the single-file approach.
 - LEAHHF's file size is still unmeasured, but the repo metadata puts its inputs at 7.1 MB and the encoded output at roughly 11 to 12 MB (derived), so it is larger than ours by a wide margin even on the lower bound.
 - LinuxPDF is 6,284,304 B by HEAD, about 20 times ours, but it is a PDF.
 
@@ -68,7 +68,7 @@ Conclusion on the evidence: the best competitor we found is about seven times la
 
 README and write-up:
 
-> "The smallest single-file, no-fetch Linux we have found: 303,256 B of HTML boots a RISC-V no-MMU Linux kernel. The closest we know of is DomLinux at 2,166,735 B (GitHub file size), about 7 times larger. See [prior art](docs/notes/prior-art.md) for what we checked and how thin that search was. If you know of a smaller one, please open an issue and we will correct this."
+> "The smallest single-file, no-fetch Linux we have found: 303,338 B of HTML boots a RISC-V no-MMU Linux kernel. The closest we know of is DomLinux at 2,166,735 B (GitHub file size), about 7 times larger. See [prior art](docs/notes/prior-art.md) for what we checked and how thin that search was. If you know of a smaller one, please open an issue and we will correct this."
 
 Rules:
 - Say "smallest we have found", never "the smallest", "first" or "only". Others (DomLinux, LEAHHF) were first to the single-file idea.
