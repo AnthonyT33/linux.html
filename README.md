@@ -4,9 +4,22 @@ A real Linux kernel running in one HTML file, in a browser tab. No network, no i
 
 **The file is [`linux.html`](linux.html) in this folder (303,338 B, about 303 KB). Download it, open it in a browser, wait about 8 seconds, and type at the `# ` prompt.** [Try it](#try-it) walks through a few things to type. Earlier, larger builds are in [`versions/`](versions/).
 
+**To watch the kernel boot, open [`versions/linux-v1-410297.html`](versions/linux-v1-410297.html) (410 KB) instead.** It prints the full boot log, starting `Linux version 6.18.64`, and has `dmesg`. The 303 KB file is the size record and prints nothing until the prompt.
+
 The file holds four things: a RISC-V CPU emulator written from scratch in JavaScript, a stripped-down Linux kernel built from kernel.org source, a tiny set of our own user programs, and a terminal page with an inspector that can pause the machine and show its registers, memory and boot stages. Almost all of the byte budget goes to the kernel, so most of the work is deciding what Linux can live without.
 
 It is also a learning project. The code is written with Claude Code and reviewed by the owner, one layer at a time: how a CPU executes instructions, how a machine boots, what a kernel needs from hardware, and what a kernel gives to programs. Each milestone ends with notes on what was explained and learned (`docs/notes/`).
+
+## Why it is notable
+
+- **A current Linux kernel, with its machine, in 303 KB.** `linux.html` is 303,338 bytes and boots Linux 6.18.64, a long-term release built from kernel.org source, to an interactive shell. For scale: the prebuilt kernel image this project started from (Linux 6.1.14 with its root filesystem) is 1,066,968 B after xz with the RISC-V filter, over 1 MB before any page is put around it (`docs/SIZE.md`).
+- **Almost all of the file is kernel.** The compressed payload (kernel, user programs and device tree) takes 292,433 of the 303,338 bytes, 96.4%. Everything else is 10,905 bytes: the HTML, the RISC-V emulator (about 4 KB), the inspector, the terminal, the unpacker and the decompressor.
+- **Its own compressor.** The payload is packed by a context-mixing coder written for this project, whose model knows the layout of RISC-V instructions, with a 2.8 KB decoder in the page. On this kernel it gives 290,277 B where xz with its RISC-V filter gives 350,111 B, 17% smaller. The model was tuned on this one kernel; on kernels it was not tuned on the gain is 10 to 12% (`docs/research/cm/HELD-OUT.md`, #97).
+- **Nothing borrowed at run time.** The emulator was written for this machine, not compiled from an existing emulator. The page uses no browser decompression API and makes no network request; the build checks the second point (`tools/netcheck.js`).
+- **Built to be checked.** The emulator passes the official RISC-V test programs, and boot tests type commands at the shell in Node and in a simulated page. The same inputs give the same file, byte for byte. Every size change is in `docs/SIZE.md` with the bytes it saved, every technique is in `docs/size-tricks.md`, and the ideas that were tried and dropped are in `docs/notes/size-candidates.md`.
+- **It shows its workings.** F8 stops the machine at any instruction and shows the registers, a memory map and the bytes in memory; F9 runs one instruction at a time.
+
+What it is not: a system to do work on. There is no network and no disk, and the userland is a shell and four tools. It is a demonstration, a teaching aid and a record of size techniques.
 
 As far as we have found, this is the smallest Linux in a single HTML file with no network fetch. The closest we know of is DomLinux at 2,166,735 B (its file size on GitHub; we have not run it), about 7 times larger. Our search was thin, so see [prior art](docs/notes/prior-art.md) for what we checked, and please open an issue if you know of a smaller one.
 
