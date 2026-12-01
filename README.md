@@ -12,22 +12,7 @@ As far as we have found, this is the smallest Linux in a single HTML file with n
 
 Credits and related work: [prior art](docs/notes/prior-art.md) lists the projects this one builds on or sits beside, among them Fabrice Bellard's JSLinux and TinyEMU, v86, jor1k, LinuxPDF and Cartesi's WebCM.
 
-## Status
-
-Milestones 1 to 7 are done and merged: the page boots our own kernel to our own shell, at 303,338 B (version 3). Milestone 8 (publish) is in progress.
-
-| Milestone | State |
-|---|---|
-| 1. Reference boot (a known-good kernel booted outside our emulator) | done |
-| 2. CPU: RV32IMA instructions, CSRs, traps, CLINT timer, UART, power-off | done |
-| 3. Boots the reference kernel to a shell in Node, with trace and single-step | done |
-| 4. Stage-1 page: the whole thing in one HTML file, terminal, inspector, zero-network check | done |
-| 5. Our own kernel: built from source, our config, our device tree; boots to the "no init" panic | done |
-| 6. Our own `init` and shell | done (init, shell, tools, pipes and redirection) |
-| 7. Size work to fit and shrink | done: 410 KB (version 1), 373 KB (version 2), 303 KB (version 3); lever issues #62, #63, #66, #67 remain open |
-| 8. Publish | in progress: `linux.html` and `versions/` in the repo, this README |
-
-What works today:
+## What works today
 
 - **The reference kernel** (a prebuilt Linux 6.1.14 image from a third-party project, fetched and checksum-verified) boots to a login prompt and a root shell in the packed page and in Node.
 - **Our kernel** (Linux 6.18.64, our config, our device tree) boots in our emulator with its initramfs packed in, and runs our own `init` as `/init`. Init starts `/bin/sh`, our own shell (#54), reaps every child that exits and starts the shell again whenever it exits. The shell prints the prompt `# ` and runs `cd`, `pwd`, `echo` and `exit` itself and any other name as `/bin/<name>`. `/bin` also holds our own tools (#55): `ls`, `cat`, `mkdir` and `rm`, with no options. The shell also runs pipelines (`a | b | c`) and redirections (`< file`, `> file`, `>> file`), builtins included (#56).
